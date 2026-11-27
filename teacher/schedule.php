@@ -14,19 +14,56 @@ $teacher_stmt = $pdo->prepare("SELECT full_name FROM users WHERE id = ?");
 $teacher_stmt->execute([$teacher_id]);
 $teacher = $teacher_stmt->fetch();
 
-// Получаем расписание учителя
+$today = date('Y-m-d');
+$today_date = new DateTimeImmutable($today);
+$current_week_start = $today_date->modify('monday this week');
+$week_param = $_GET['week'] ?? '0';
+$requested_week_offset = is_string($week_param) && ctype_digit($week_param)
+    ? (int)$week_param
+    : 0;
+$week_offset = 0;
+$max_week_offset = 0;
+$week_start = $current_week_start;
+$week_end = $week_start->modify('+6 days');
 $schedule = [];
+
 try {
+    $latest_lesson_stmt = $pdo->prepare("
+        SELECT MAX(lesson_date)
+        FROM schedule
+        WHERE teacher_id = ? AND school_id = ? AND lesson_date >= CURDATE()
+    ");
+    $latest_lesson_stmt->execute([$teacher_id, $school_id]);
+    $latest_lesson_date = $latest_lesson_stmt->fetchColumn();
+    if ($latest_lesson_date !== false && $latest_lesson_date !== null) {
+        $days_until_last_lesson = (int)$current_week_start
+            ->diff(new DateTimeImmutable((string)$latest_lesson_date))
+            ->format('%a');
+        $max_week_offset = intdiv($days_until_last_lesson, 7);
+    }
+
+    $week_offset = min($requested_week_offset, $max_week_offset);
+    $week_start = $current_week_start->modify('+' . $week_offset . ' weeks');
+    $week_end = $week_start->modify('+6 days');
+    $schedule_start = $week_offset === 0 && $today_date > $week_start
+        ? $today_date
+        : $week_start;
+
     $stmt = $pdo->prepare("
         SELECT s.*, c.name as class_name, sub.name as subject_name
         FROM schedule s
         JOIN classes c ON s.class_id = c.id
         JOIN subjects sub ON s.subject_id = sub.id
         WHERE s.teacher_id = ? AND s.school_id = ?
-        AND s.lesson_date >= CURDATE()
+        AND s.lesson_date BETWEEN ? AND ?
         ORDER BY s.lesson_date ASC, s.lesson_number ASC
     ");
-    $stmt->execute([$teacher_id, $school_id]);
+    $stmt->execute([
+        $teacher_id,
+        $school_id,
+        $schedule_start->format('Y-m-d'),
+        $week_end->format('Y-m-d')
+    ]);
     $schedule = $stmt->fetchAll();
 } catch (PDOException $e) {
     error_log("Ошибка при получении расписания: " . $e->getMessage());
@@ -41,12 +78,30 @@ foreach ($schedule as $lesson) {
     }
     $schedule_by_date[$date][] = $lesson;
 }
+$weekday_names = [
+    1 => 'понедельник', 'вторник', 'среда', 'четверг',
+    'пятница', 'суббота', 'воскресенье'
+];
 
-// Получаем расписание на сегодня
+// Сегодняшние уроки остаются видны и при переключении на другую неделю.
 $today_lessons = [];
-$today = date('Y-m-d');
 if (isset($schedule_by_date[$today])) {
     $today_lessons = $schedule_by_date[$today];
+} elseif ($week_offset > 0) {
+    try {
+        $today_stmt = $pdo->prepare("
+            SELECT s.*, c.name as class_name, sub.name as subject_name
+            FROM schedule s
+            JOIN classes c ON s.class_id = c.id
+            JOIN subjects sub ON s.subject_id = sub.id
+            WHERE s.teacher_id = ? AND s.school_id = ? AND s.lesson_date = ?
+            ORDER BY s.lesson_number ASC
+        ");
+        $today_stmt->execute([$teacher_id, $school_id, $today]);
+        $today_lessons = $today_stmt->fetchAll();
+    } catch (PDOException $e) {
+        error_log("Ошибка при получении расписания на сегодня: " . $e->getMessage());
+    }
 }
 ?>
 <!DOCTYPE html>
@@ -244,6 +299,51 @@ if (isset($schedule_by_date[$today])) {
             margin: 0;
         }
 
+        .week-pagination {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .week-pagination-link,
+        .week-pagination-disabled {
+            display: inline-flex;
+            min-height: 38px;
+            align-items: center;
+            justify-content: center;
+            padding: 8px 12px;
+            border: 1px solid #dce5ef;
+            border-radius: 8px;
+            background: #fff;
+            color: #315f9d;
+            font-size: 13px;
+            font-weight: 600;
+            text-decoration: none;
+        }
+
+        .week-pagination-link:hover {
+            background: #f0f6ff;
+            border-color: #aac5ec;
+        }
+
+        .week-pagination-disabled {
+            color: #a0a9b5;
+            background: #f6f7f9;
+        }
+
+        .week-pagination-range {
+            color: #65748b;
+            font-size: 12px;
+            text-align: center;
+            white-space: nowrap;
+        }
+
+        .week-pagination-range strong {
+            display: block;
+            color: #2c3e50;
+            font-size: 13px;
+        }
+
         /* Таблицы */
         .data-table {
             width: 100%;
@@ -338,6 +438,22 @@ if (isset($schedule_by_date[$today])) {
                 flex-direction: column;
                 gap: 15px;
                 align-items: flex-start;
+            }
+
+            .week-pagination {
+                width: 100%;
+                justify-content: space-between;
+                gap: 6px;
+            }
+
+            .week-pagination-range {
+                order: -1;
+                width: 100%;
+            }
+
+            .week-pagination-link,
+            .week-pagination-disabled {
+                flex: 1;
             }
         }
 
@@ -521,6 +637,24 @@ if (isset($schedule_by_date[$today])) {
             <div class="section">
                 <div class="section-header">
                     <h2 class="section-title">📅 Предстоящие уроки</h2>
+                    <nav class="week-pagination" aria-label="Переключение недель расписания">
+                        <?php if ($week_offset > 0): ?>
+                            <a class="week-pagination-link" href="schedule.php?week=<?= $week_offset - 1 ?>" rel="prev">← Назад</a>
+                        <?php else: ?>
+                            <span class="week-pagination-disabled" aria-disabled="true">← Назад</span>
+                        <?php endif; ?>
+
+                        <span class="week-pagination-range">
+                            <strong><?= date('d.m.Y', $week_start->getTimestamp()) ?> — <?= date('d.m.Y', $week_end->getTimestamp()) ?></strong>
+                            Неделя <?= $week_offset + 1 ?> из <?= $max_week_offset + 1 ?>
+                        </span>
+
+                        <?php if ($week_offset < $max_week_offset): ?>
+                            <a class="week-pagination-link" href="schedule.php?week=<?= $week_offset + 1 ?>" rel="next">Вперёд →</a>
+                        <?php else: ?>
+                            <span class="week-pagination-disabled" aria-disabled="true">Вперёд →</span>
+                        <?php endif; ?>
+                    </nav>
                 </div>
 
                 <?php if (!empty($schedule_by_date)): ?>
@@ -529,7 +663,7 @@ if (isset($schedule_by_date[$today])) {
                         ?>
                         <div class="schedule-day">
                             <div class="day-header <?= $date === $today ? 'today' : '' ?>">
-                                <h3 style="margin: 0;"><?= date('d.m.Y (l)', strtotime($date)) ?></h3>
+                                <h3 style="margin: 0;"><?= date('d.m.Y', strtotime($date)) ?> (<?= $weekday_names[(int)date('N', strtotime($date))] ?>)</h3>
                             </div>
 
                             <?php foreach ($lessons as $lesson): ?>

@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../config/session.php';
 require_once '../config/database.php';
 require_once '../config/auth.php';
+require_once __DIR__ . '/../config/homework_attachments.php';
 
 requireStudent();
 
@@ -68,7 +69,12 @@ try {
             s.id as subject_id,
             u.full_name as teacher_name,
             hc.submitted_at AS completed_at,
-            hc.student_comment
+            hc.student_comment,
+            hc.answer_files,
+            hc.status AS completion_status,
+            hc.review_status,
+            hc.review_comment,
+            hc.reviewed_at
         FROM homework h 
         JOIN subjects s ON h.subject_id = s.id 
         JOIN users u ON h.teacher_id = u.id 
@@ -80,11 +86,11 @@ try {
 
     // Фильтр по статусу
     if ($filter_status === 'active') {
-        $query .= " AND (hc.status IS NULL OR hc.status <> 'done' OR h.due_date >= CURDATE())";
+        $query .= " AND (hc.status IS NULL OR hc.status NOT IN ('done', 'late') OR h.due_date >= CURDATE())";
     } elseif ($filter_status === 'completed') {
-        $query .= " AND hc.status = 'done'";
+        $query .= " AND hc.status IN ('done', 'late')";
     } elseif ($filter_status === 'overdue') {
-        $query .= " AND (hc.status IS NULL OR hc.status <> 'done') AND h.due_date < CURDATE()";
+        $query .= " AND (hc.status IS NULL OR hc.status NOT IN ('done', 'late')) AND h.due_date < CURDATE()";
     }
 
     // Фильтр по предмету
@@ -100,10 +106,10 @@ try {
     }
 
     $query .= " ORDER BY 
-           CASE WHEN (hc.status IS NULL OR hc.status <> 'done') AND h.due_date < CURDATE() THEN 0
-               WHEN (hc.status IS NULL OR hc.status <> 'done') AND h.due_date = CURDATE() THEN 1
-               WHEN (hc.status IS NULL OR hc.status <> 'done') AND h.due_date = CURDATE() + INTERVAL 1 DAY THEN 2
-               WHEN hc.status IS NULL OR hc.status <> 'done' THEN 3
+           CASE WHEN (hc.status IS NULL OR hc.status NOT IN ('done', 'late')) AND h.due_date < CURDATE() THEN 0
+               WHEN (hc.status IS NULL OR hc.status NOT IN ('done', 'late')) AND h.due_date = CURDATE() THEN 1
+               WHEN (hc.status IS NULL OR hc.status NOT IN ('done', 'late')) AND h.due_date = CURDATE() + INTERVAL 1 DAY THEN 2
+               WHEN hc.status IS NULL OR hc.status NOT IN ('done', 'late') THEN 3
              ELSE 4 END,
         h.due_date ASC, 
         h.created_at DESC";
@@ -116,9 +122,9 @@ try {
     $stats_stmt = $pdo->prepare("
         SELECT 
             COUNT(*) as total,
-            COUNT(CASE WHEN hc.status = 'done' THEN 1 END) as completed,
-            COUNT(CASE WHEN (hc.status IS NULL OR hc.status <> 'done') AND h.due_date < CURDATE() THEN 1 END) as overdue,
-            COUNT(CASE WHEN (hc.status IS NULL OR hc.status <> 'done') AND h.due_date <= CURDATE() + INTERVAL 1 DAY THEN 1 END) as urgent
+            COUNT(CASE WHEN hc.status IN ('done', 'late') THEN 1 END) as completed,
+            COUNT(CASE WHEN (hc.status IS NULL OR hc.status NOT IN ('done', 'late')) AND h.due_date < CURDATE() THEN 1 END) as overdue,
+            COUNT(CASE WHEN (hc.status IS NULL OR hc.status NOT IN ('done', 'late')) AND h.due_date <= CURDATE() + INTERVAL 1 DAY THEN 1 END) as urgent
         FROM homework h 
         LEFT JOIN homework_completion hc ON h.id = hc.homework_id AND hc.student_id = ?
         WHERE h.class_id = ?
@@ -138,9 +144,9 @@ try {
     error_log("Ошибка при получении домашних заданий: " . $e->getMessage());
 }
 
-// Обработка отметки выполнения
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])
-    && in_array($_POST['action'], ['mark_completed', 'mark_incomplete'], true)) {
+// Обработка ответа на домашнее задание
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'submit_answer') {
+    verify_csrf_token();
     $homeworkIdInput = $_POST['homework_id'] ?? null;
     $homework_id = is_scalar($homeworkIdInput)
         ? filter_var((string)$homeworkIdInput, FILTER_VALIDATE_INT)
@@ -152,9 +158,26 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])
         exit;
     }
 
+    $student_comment = isset($_POST['student_comment']) && is_string($_POST['student_comment'])
+        ? trim($_POST['student_comment'])
+        : '';
+    $fileUpload = $_FILES['answer_files'] ?? null;
+    $newFiles = [];
+    $oldFiles = [];
+    $transactionStarted = false;
+
     try {
+        if (strlen($student_comment) > 40000) {
+            throw new InvalidArgumentException('Текст ответа слишком длинный.');
+        }
+        if ($fileUpload !== null && !is_array($fileUpload)) {
+            throw new RuntimeException('Некорректные данные загруженных файлов.');
+        }
+
+        $pdo->beginTransaction();
+        $transactionStarted = true;
         $access_stmt = $pdo->prepare("
-            SELECT 1
+            SELECT h.due_date
             FROM homework h
             JOIN classes c ON c.id = h.class_id
             WHERE h.id = ? AND h.class_id = ? AND c.school_id = ?
@@ -166,39 +189,131 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])
             (int)($student['school_id'] ?? 0)
         ]);
 
-        if (!$access_stmt->fetchColumn()) {
+        $accessibleHomework = $access_stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$accessibleHomework) {
             $_SESSION['error_message'] = 'Домашнее задание не найдено или недоступно.';
-            header('Location: homework.php');
-            exit;
+            throw new InvalidArgumentException($_SESSION['error_message']);
         }
 
-        if ($_POST['action'] === 'mark_completed') {
-            $student_comment = isset($_POST['student_comment']) && is_string($_POST['student_comment'])
-                ? trim($_POST['student_comment'])
-                : '';
-            $check_stmt = $pdo->prepare("SELECT 1 FROM homework_completion WHERE homework_id = ? AND student_id = ?");
-            $check_stmt->execute([$homework_id, $student_id]);
+        $completion_stmt = $pdo->prepare("
+            SELECT submitted_at, answer_files
+            FROM homework_completion
+            WHERE homework_id = ? AND student_id = ?
+            FOR UPDATE
+        ");
+        $completion_stmt->execute([$homework_id, $student_id]);
+        $existingCompletion = $completion_stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+        $dueDate = $accessibleHomework['due_date'];
+        $today = date('Y-m-d');
 
-            if ($check_stmt->fetchColumn()) {
-                $stmt = $pdo->prepare("UPDATE homework_completion SET status = 'done', submitted_at = NOW(), student_comment = ? WHERE homework_id = ? AND student_id = ?");
-                $stmt->execute([$student_comment, $homework_id, $student_id]);
-            } else {
-                $stmt = $pdo->prepare("INSERT INTO homework_completion (homework_id, student_id, status, submitted_at, student_comment) VALUES (?, ?, 'done', NOW(), ?)");
-                $stmt->execute([$homework_id, $student_id, $student_comment]);
+        if ($existingCompletion && !empty($existingCompletion['submitted_at'])
+            && is_string($dueDate) && $dueDate < $today) {
+            throw new InvalidArgumentException('Срок сдачи прошел — изменить уже отправленный ответ нельзя.');
+        }
+
+        $newFiles = saveHomeworkSubmissionFiles($fileUpload);
+        if ($existingCompletion && is_string($existingCompletion['answer_files'])
+            && $existingCompletion['answer_files'] !== '') {
+            $decodedOldFiles = json_decode($existingCompletion['answer_files'], true);
+            if (!is_array($decodedOldFiles)) {
+                throw new RuntimeException('Не удалось прочитать прикрепленные к ответу файлы.');
             }
-
-            $_SESSION['success_message'] = 'Домашнее задание отмечено как выполненное!';
-        } else {
-            $stmt = $pdo->prepare("DELETE FROM homework_completion WHERE homework_id = ? AND student_id = ?");
-            $stmt->execute([$homework_id, $student_id]);
-            $_SESSION['success_message'] = 'Домашнее задание возвращено в активные!';
+            foreach ($decodedOldFiles as $oldFile) {
+                $filename = is_array($oldFile) ? ($oldFile['filename'] ?? '') : '';
+                if (!is_string($filename) || !isHomeworkSubmissionFilename($filename)) {
+                    throw new RuntimeException('Обнаружены некорректные данные прикрепленных файлов.');
+                }
+            }
+            $oldFiles = $decodedOldFiles;
         }
 
-        header('Location: homework.php');
+        $answerFiles = $newFiles ? $newFiles : $oldFiles;
+        if ($student_comment === '' && !$answerFiles) {
+            throw new InvalidArgumentException('Напишите ответ или прикрепите хотя бы один файл.');
+        }
+
+        $answerFilesJson = json_encode(
+            $answerFiles,
+            JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+        );
+        if ($answerFilesJson === false) {
+            throw new RuntimeException('Не удалось подготовить прикрепленные файлы к сохранению.');
+        }
+
+        $submissionStatus = is_string($dueDate) && $dueDate !== '' && $dueDate < $today ? 'late' : 'done';
+        if ($existingCompletion) {
+            $stmt = $pdo->prepare("
+                UPDATE homework_completion
+                SET status = ?, submitted_at = NOW(), student_comment = ?, answer_files = ?,
+                    review_status = 'pending', review_comment = NULL, reviewed_at = NULL
+                WHERE homework_id = ? AND student_id = ?
+            ");
+            $stmt->execute([
+                $submissionStatus,
+                $student_comment,
+                $answerFiles ? $answerFilesJson : null,
+                $homework_id,
+                $student_id
+            ]);
+        } else {
+            $stmt = $pdo->prepare("
+                INSERT INTO homework_completion
+                    (homework_id, student_id, status, submitted_at, student_comment, answer_files, review_status)
+                VALUES (?, ?, ?, NOW(), ?, ?, 'pending')
+            ");
+            $stmt->execute([
+                $homework_id,
+                $student_id,
+                $submissionStatus,
+                $student_comment,
+                $answerFiles ? $answerFilesJson : null
+            ]);
+        }
+
+        $pdo->commit();
+        $transactionStarted = false;
+
+        $oldFilesRemoved = true;
+        if ($newFiles && $oldFiles) {
+            $oldFilesRemoved = removeHomeworkSubmissionFiles($oldFiles);
+        }
+
+        if ($oldFilesRemoved) {
+            $_SESSION['success_message'] = 'Ответ отправлен учителю.';
+        } else {
+            $_SESSION['error_message'] = 'Ответ отправлен, но не удалось удалить предыдущие вложения.';
+        }
+        header('Location: homework.php?highlight=' . $homework_id);
         exit;
     } catch (PDOException $e) {
+        if ($transactionStarted && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        if ($newFiles) {
+            removeHomeworkSubmissionFiles($newFiles);
+        }
         $_SESSION['error_message'] = publicErrorMessage($e, basename(__FILE__));
-        header('Location: homework.php');
+        header('Location: homework.php?highlight=' . $homework_id);
+        exit;
+    } catch (InvalidArgumentException $e) {
+        if ($transactionStarted && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        if ($newFiles) {
+            removeHomeworkSubmissionFiles($newFiles);
+        }
+        $_SESSION['error_message'] = $e->getMessage();
+        header('Location: homework.php?highlight=' . $homework_id);
+        exit;
+    } catch (RuntimeException $e) {
+        if ($transactionStarted && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        if ($newFiles) {
+            removeHomeworkSubmissionFiles($newFiles);
+        }
+        $_SESSION['error_message'] = $e->getMessage();
+        header('Location: homework.php?highlight=' . $homework_id);
         exit;
     }
 }
@@ -217,7 +332,7 @@ try {
         LEFT JOIN homework_completion hc ON h.id = hc.homework_id AND hc.student_id = ?
         WHERE h.class_id = ? 
         AND h.due_date >= CURDATE() 
-        AND (hc.status IS NULL OR hc.status <> 'done')
+        AND (hc.status IS NULL OR hc.status NOT IN ('done', 'late'))
         ORDER BY h.due_date ASC 
         LIMIT 5
     ");
@@ -587,6 +702,8 @@ try {
         .status-urgent { background: #e67e22; color: white; }
         .status-active { background: #3498db; color: white; }
         .status-completed { background: #27ae60; color: white; }
+        .status-submitted { background: #2563a6; color: white; }
+        .status-returned { background: #8e44ad; color: white; }
 
         .homework-teacher {
             font-size: 0.9em;
@@ -622,8 +739,36 @@ try {
 
         .student-comment {
             margin-top: 5px;
-            font-style: italic;
             color: #555;
+        }
+
+        .review-feedback {
+            margin-top: 8px;
+            padding: 10px;
+            border-left: 4px solid #8e44ad;
+            border-radius: 4px;
+            background: #f5eef8;
+            color: #512e5f;
+        }
+
+        .submission-files {
+            margin-top: 8px;
+        }
+
+        .submission-files a {
+            color: #2563a6;
+            overflow-wrap: anywhere;
+        }
+
+        .submission-lock-note,
+        .answer-file-hint {
+            color: #718096;
+            font-size: 0.9em;
+        }
+
+        .answer-file-hint {
+            display: block;
+            margin-top: 6px;
         }
 
         /* Модальное окно */
@@ -813,18 +958,32 @@ try {
         }
 
         .attached-files {
+            display: grid;
+            gap: 7px;
             margin-top: 10px;
         }
 
         .file-item {
-            display: flex;
+            display: inline-flex;
             align-items: center;
             gap: 8px;
-            padding: 5px;
-            background: #e9ecef;
-            border-radius: 4px;
-            margin-bottom: 5px;
+            width: fit-content;
+            max-width: 100%;
+            padding: 7px 10px;
+            border: 1px solid #dbe4f0;
+            background: #f8fafc;
+            border-radius: 8px;
             font-size: 0.9em;
+        }
+
+        .file-item a {
+            color: #2563a6;
+            overflow-wrap: anywhere;
+            text-decoration: none;
+        }
+
+        .file-item a:hover {
+            text-decoration: underline;
         }
 
         .upcoming-list {
@@ -1005,18 +1164,35 @@ try {
                     <div class="homework-list">
                         <?php foreach ($homework as $hw): ?>
                             <?php
-                            $is_completed = !empty($hw['completed_at']);
-                            $is_overdue = !$is_completed && strtotime($hw['due_date']) < strtotime(date('Y-m-d'));
-                            $is_urgent = !$is_completed && strtotime($hw['due_date']) <= strtotime('+1 day');
+                            $is_submitted = !empty($hw['completed_at']);
+                            $reviewStatus = is_string($hw['review_status'] ?? null) ? $hw['review_status'] : 'pending';
+                            $is_returned = $is_submitted && $reviewStatus === 'returned';
+                            $deadlinePassed = !empty($hw['due_date']) && $hw['due_date'] < date('Y-m-d');
+                            $canResubmit = !$deadlinePassed;
+                            $is_overdue = !$is_submitted && $deadlinePassed;
+                            $is_urgent = !$is_submitted && !empty($hw['due_date']) && !$deadlinePassed
+                                && strtotime($hw['due_date']) <= strtotime('+1 day');
 
                             $status_class = '';
                             $status_text = '';
                             $status_badge = '';
 
-                            if ($is_completed) {
+                            if ($is_returned) {
+                                $status_class = 'returned';
+                                $status_text = 'Нужна доработка';
+                                $status_badge = 'status-returned';
+                            } elseif ($is_submitted && $reviewStatus === 'reviewed') {
                                 $status_class = 'completed';
-                                $status_text = 'Выполнено';
+                                $status_text = $hw['completion_status'] === 'late'
+                                    ? 'Проверено (с опозданием)'
+                                    : 'Проверено учителем';
                                 $status_badge = 'status-completed';
+                            } elseif ($is_submitted) {
+                                $status_class = 'submitted';
+                                $status_text = $hw['completion_status'] === 'late'
+                                    ? 'На проверке (с опозданием)'
+                                    : 'На проверке';
+                                $status_badge = 'status-submitted';
                             } elseif ($is_overdue) {
                                 $status_class = 'overdue';
                                 $status_text = 'Просрочено';
@@ -1055,16 +1231,25 @@ try {
                                     <?= nl2br(htmlspecialchars($hw['description'])) ?>
                                 </div>
 
-                                <?php if ($hw['attached_files']): ?>
+                                <?php
+                                $attachedFiles = json_decode((string)($hw['attached_files'] ?? ''), true);
+                                if (is_array($attachedFiles) && $attachedFiles):
+                                ?>
                                     <div class="attached-files">
                                         <strong>Прикрепленные файлы:</strong>
-                                        <?php
-                                        $files = json_decode($hw['attached_files'], true) ?: [];
-                                        foreach ($files as $file):
+                                        <?php foreach ($attachedFiles as $file):
+                                            $filename = is_array($file) ? ($file['filename'] ?? '') : '';
+                                            $originalName = is_array($file) ? ($file['original_name'] ?? '') : '';
+                                            if (!is_string($filename) || !isHomeworkAttachmentFilename($filename)) {
+                                                continue;
+                                            }
+                                            if (!is_string($originalName) || $originalName === '') {
+                                                $originalName = $filename;
+                                            }
                                             ?>
                                             <div class="file-item">
-                                                📎 <a href="../uploads/homework/<?= htmlspecialchars($file['filename']) ?>" download="<?= htmlspecialchars($file['original_name']) ?>">
-                                                    <?= htmlspecialchars($file['original_name']) ?>
+                                                📎 <a href="../uploads/homework/<?= rawurlencode($filename) ?>" download="<?= htmlspecialchars($originalName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>">
+                                                    <?= htmlspecialchars($originalName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>
                                                 </a>
                                             </div>
                                         <?php endforeach; ?>
@@ -1072,19 +1257,18 @@ try {
                                 <?php endif; ?>
 
                                 <div class="homework-actions">
-                                    <?php if (!$is_completed): ?>
-                                        <button type="button" class="btn btn-success" onclick="openCompletionModal(<?= $hw['id'] ?>)">
-                                            ✅ Отметить выполненным
+                                    <?php if (!$is_submitted || $canResubmit): ?>
+                                        <button
+                                            type="button"
+                                            class="btn btn-success"
+                                            data-homework-id="<?= (int)$hw['id'] ?>"
+                                            data-student-comment="<?= htmlspecialchars((string)($hw['student_comment'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>"
+                                            onclick="openCompletionModal(this)"
+                                        >
+                                            <?= $is_submitted ? '✏️ Изменить ответ' : '📤 Отправить ответ' ?>
                                         </button>
-                                    <?php else: ?>
-                                        <form method="POST" style="display: inline;">
-                                            <?php echo csrf_field(); ?>
-                                            <input type="hidden" name="action" value="mark_incomplete">
-                                            <input type="hidden" name="homework_id" value="<?= $hw['id'] ?>">
-                                            <button type="submit" class="btn btn-outline">
-                                                ↩️ Вернуть в активные
-                                            </button>
-                                        </form>
+                                    <?php elseif ($is_submitted): ?>
+                                        <span class="submission-lock-note">Срок повторной отправки истёк</span>
                                     <?php endif; ?>
 
                                     <a href="schedule.php?date=<?= $hw['due_date'] ?>" class="btn btn-primary">
@@ -1092,14 +1276,55 @@ try {
                                     </a>
                                 </div>
 
-                                <?php if ($is_completed): ?>
+                                <?php if ($is_submitted): ?>
                                     <div class="completion-info">
                                         <div class="completion-date">
-                                            ✅ Выполнено: <?= date('d.m.Y H:i', strtotime($hw['completed_at'])) ?>
+                                            📤 Отправлено: <?= date('d.m.Y H:i', strtotime($hw['completed_at'])) ?>
                                         </div>
-                                        <?php if ($hw['student_comment']): ?>
+                                        <?php if ($reviewStatus === 'reviewed' && !empty($hw['reviewed_at'])): ?>
+                                            <div>✅ Проверено учителем: <?= date('d.m.Y H:i', strtotime($hw['reviewed_at'])) ?></div>
+                                            <?php if (is_string($hw['review_comment'] ?? null) && trim($hw['review_comment']) !== ''): ?>
+                                                <div class="review-feedback">
+                                                    <strong>Комментарий учителя:</strong>
+                                                    <?= nl2br(htmlspecialchars($hw['review_comment'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) ?>
+                                                </div>
+                                            <?php endif; ?>
+                                        <?php elseif ($is_returned): ?>
+                                            <div class="review-feedback">
+                                                <strong>Нужно доработать:</strong>
+                                                <?= nl2br(htmlspecialchars((string)($hw['review_comment'] ?? ''), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) ?>
+                                            </div>
+                                        <?php else: ?>
+                                            <div>⏳ Ответ ожидает проверки учителем.</div>
+                                        <?php endif; ?>
+                                        <?php if (is_string($hw['student_comment'] ?? null) && trim($hw['student_comment']) !== ''): ?>
                                             <div class="student-comment">
-                                                💬 Ваш комментарий: "<?= htmlspecialchars($hw['student_comment']) ?>"
+                                                <strong>Ваш ответ:</strong><br>
+                                                <?= nl2br(htmlspecialchars($hw['student_comment'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')) ?>
+                                            </div>
+                                        <?php endif; ?>
+                                        <?php
+                                        $answerFiles = json_decode((string)($hw['answer_files'] ?? ''), true);
+                                        if (is_array($answerFiles) && $answerFiles):
+                                        ?>
+                                            <div class="submission-files">
+                                                <strong>Ваши файлы:</strong>
+                                                <?php foreach ($answerFiles as $answerFile):
+                                                    $answerFilename = is_array($answerFile) ? ($answerFile['filename'] ?? '') : '';
+                                                    $answerOriginalName = is_array($answerFile) ? ($answerFile['original_name'] ?? '') : '';
+                                                    if (!is_string($answerFilename) || !isHomeworkSubmissionFilename($answerFilename)) {
+                                                        continue;
+                                                    }
+                                                    if (!is_string($answerOriginalName) || $answerOriginalName === '') {
+                                                        $answerOriginalName = $answerFilename;
+                                                    }
+                                                ?>
+                                                    <div>
+                                                        📎 <a href="../homework_submission_download.php?homework_id=<?= (int)$hw['id'] ?>&amp;file=<?= rawurlencode($answerFilename) ?>">
+                                                            <?= htmlspecialchars($answerOriginalName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>
+                                                        </a>
+                                                    </div>
+                                                <?php endforeach; ?>
                                             </div>
                                         <?php endif; ?>
                                     </div>
@@ -1127,21 +1352,33 @@ try {
             <button type="button" class="close-modal" onclick="closeCompletionModal()">×</button>
         </div>
 
-        <form method="POST" id="completionForm">
+        <form method="POST" id="completionForm" enctype="multipart/form-data">
             <?php echo csrf_field(); ?>
-            <input type="hidden" name="action" value="mark_completed">
+            <input type="hidden" name="action" value="submit_answer">
             <input type="hidden" name="homework_id" id="modalHomeworkId">
 
             <div class="form-group" style="margin-bottom: 15px;">
-                <label>Комментарий (необязательно):</label>
-                <textarea name="student_comment" id="studentComment" rows="4"
-                          placeholder="Можете добавить комментарий о выполнении задания..."
+                <label for="studentComment">Ваш ответ или комментарий:</label>
+                <textarea name="student_comment" id="studentComment" rows="4" maxlength="10000"
+                          placeholder="Напишите ответ. Если прикрепляете файл, текст можно не добавлять."
                           style="width: 100%; padding: 10px; border: 2px solid #e0e0e0; border-radius: 6px; resize: vertical;"></textarea>
+            </div>
+
+            <div class="form-group" style="margin-bottom: 15px;">
+                <label for="answerFiles">Прикрепить файлы (необязательно):</label>
+                <input
+                    id="answerFiles"
+                    type="file"
+                    name="answer_files[]"
+                    accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.jpg,.jpeg,.png,.gif"
+                    multiple
+                >
+                <small class="answer-file-hint">До 5 файлов, максимум 10 МБ каждый и 20 МБ суммарно. Если выбрать новые файлы, старые вложения заменятся; без новых файлов они сохранятся.</small>
             </div>
 
             <div style="display: flex; gap: 10px; justify-content: flex-end;">
                 <button type="button" class="btn btn-secondary" onclick="closeCompletionModal()">Отмена</button>
-                <button type="submit" class="btn btn-success">✅ Подтвердить выполнение</button>
+                <button type="submit" class="btn btn-success">📤 Отправить ответ</button>
             </div>
         </form>
     </div>
@@ -1162,9 +1399,10 @@ try {
         window.location.href = url.toString();
     }
 
-    function openCompletionModal(homeworkId) {
-        document.getElementById('modalHomeworkId').value = homeworkId;
-        document.getElementById('studentComment').value = '';
+    function openCompletionModal(button) {
+        document.getElementById('modalHomeworkId').value = button.dataset.homeworkId;
+        document.getElementById('studentComment').value = button.dataset.studentComment || '';
+        document.getElementById('answerFiles').value = '';
         document.getElementById('completionModal').style.display = 'flex';
     }
 

@@ -52,8 +52,12 @@ if (!$student) {
 }
 
 $return_url = 'student.php?id=' . $student_id . '&class_id=' . $class_id . ($selected_period ? '&period_id=' . (int)$selected_period['id'] : '');
-$back_page = ($_GET['back'] ?? '') === 'class_journal' ? 'class_journal' : 'grades';
+$requestedBackPage = isset($_GET['back']) && is_string($_GET['back']) ? $_GET['back'] : '';
+$back_page = in_array($requestedBackPage, ['class_journal', 'homework_submissions'], true)
+    ? $requestedBackPage
+    : 'grades';
 $back_url = 'grades.php?class_id=' . $class_id . ($selected_period ? '&period_id=' . (int)$selected_period['id'] : '');
+$back_label = '← Назад к журналу';
 if ($back_page === 'class_journal') {
     $back_date = (string)($_GET['date'] ?? '');
     $back_date_object = DateTime::createFromFormat('Y-m-d', $back_date);
@@ -63,7 +67,26 @@ if ($back_page === 'class_journal') {
     $back_url = 'class_journal.php?class_id=' . $class_id . '&date=' . urlencode($back_date)
         . ($selected_period ? '&period_id=' . (int)$selected_period['id'] : '');
     $return_url .= '&back=class_journal&date=' . urlencode($back_date);
-} else {
+} elseif ($back_page === 'homework_submissions') {
+    $back_homework_id = filter_input(INPUT_GET, 'homework_id', FILTER_VALIDATE_INT) ?: 0;
+    $back_homework_stmt = $pdo->prepare("
+        SELECT 1
+        FROM homework h
+        JOIN classes c ON c.id = h.class_id AND c.school_id = ?
+        WHERE h.id = ? AND h.class_id = ? AND h.teacher_id = ?
+        LIMIT 1
+    ");
+    $back_homework_stmt->execute([$school_id, $back_homework_id, $class_id, $teacher_id]);
+    if ($back_homework_stmt->fetchColumn()) {
+        $back_url = 'homework_submissions.php?homework_id=' . $back_homework_id . '#student-' . $student_id;
+        $back_label = '← Назад к ответам';
+        $return_url .= '&back=homework_submissions&homework_id=' . $back_homework_id;
+    } else {
+        $back_page = 'grades';
+    }
+}
+
+if ($back_page === 'grades') {
     $back_subject_id = filter_input(INPUT_GET, 'subject_id', FILTER_VALIDATE_INT) ?: 0;
     if ($back_subject_id > 0) {
         $back_url .= '&subject_id=' . $back_subject_id;
@@ -278,7 +301,7 @@ foreach (['success_message', 'error_message'] as $message_key) {
                 <h1><?= htmlspecialchars($student['full_name'], ENT_QUOTES, 'UTF-8') ?></h1>
                 <p><?= htmlspecialchars($student['class_name'], ENT_QUOTES, 'UTF-8') ?>, <?= (int)$student['grade_level'] ?> класс</p>
             </div>
-            <a class="btn btn-secondary" href="<?= htmlspecialchars($back_url, ENT_QUOTES, 'UTF-8') ?>">← Назад к журналу</a>
+            <a class="btn btn-secondary" href="<?= htmlspecialchars($back_url, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($back_label, ENT_QUOTES, 'UTF-8') ?></a>
         </header>
         <div class="content-body">
             <?php if (isset($messages['success_message'])): ?>

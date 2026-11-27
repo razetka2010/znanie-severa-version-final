@@ -2,6 +2,7 @@
 require_once __DIR__ . '/../config/session.php';
 require_once '../config/database.php';
 require_once '../config/auth.php';
+require_once __DIR__ . '/../config/homework_attachments.php';
 
 requireTeacher();
 
@@ -81,6 +82,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         $due_date = is_string($_POST['due_date'] ?? null) ? trim($_POST['due_date']) : '';
         $lesson_date = is_string($_POST['lesson_date'] ?? null) ? trim($_POST['lesson_date']) : '';
         $description = is_string($_POST['description'] ?? null) ? trim($_POST['description']) : '';
+        $storedAttachments = [];
+        $homeworkCreated = false;
 
         try {
             $due_date_check = DateTime::createFromFormat('Y-m-d', $due_date);
@@ -107,11 +110,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 throw new InvalidArgumentException('Выбранные класс и предмет не назначены этому учителю.');
             }
 
+            $fileUpload = $_FILES['attachments'] ?? null;
+            if ($fileUpload !== null && !is_array($fileUpload)) {
+                throw new RuntimeException('Некорректные данные загруженных файлов.');
+            }
+            $storedAttachments = saveHomeworkAttachments($fileUpload);
+            $attachmentsJson = json_encode(
+                $storedAttachments,
+                JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
+            );
+            if ($attachmentsJson === false) {
+                throw new RuntimeException('Не удалось подготовить данные прикрепленных файлов.');
+            }
+
             $stmt = $pdo->prepare("
-                INSERT INTO homework (teacher_id, class_id, subject_id, title, due_date, lesson_date, description, created_at) 
-                VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
+                INSERT INTO homework (teacher_id, class_id, subject_id, title, due_date, lesson_date, attached_files, description, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())
             ");
-            $stmt->execute([$teacher_id, $class_id, $subject_id, $title, $due_date, $lesson_date !== '' ? $lesson_date : null, $description]);
+            try {
+                $stmt->execute([
+                    $teacher_id,
+                    $class_id,
+                    $subject_id,
+                    $title,
+                    $due_date,
+                    $lesson_date !== '' ? $lesson_date : null,
+                    $storedAttachments ? $attachmentsJson : null,
+                    $description
+                ]);
+            } catch (PDOException $e) {
+                removeHomeworkAttachments($storedAttachments);
+                $storedAttachments = [];
+                throw $e;
+            }
+            $homeworkCreated = true;
             logUserAction($pdo, 'homework_created', json_encode([
                 'class_id' => $class_id,
                 'subject_id' => $subject_id,
@@ -122,10 +154,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
             header('Location: homework.php');
             exit;
         } catch (PDOException $e) {
+            if (!$homeworkCreated && $storedAttachments) {
+                removeHomeworkAttachments($storedAttachments);
+            }
             $_SESSION['error_message'] = publicErrorMessage($e, basename(__FILE__));
             header('Location: homework.php');
             exit;
         } catch (InvalidArgumentException $e) {
+            if (!$homeworkCreated && $storedAttachments) {
+                removeHomeworkAttachments($storedAttachments);
+            }
+            $_SESSION['error_message'] = $e->getMessage();
+            header('Location: homework.php');
+            exit;
+        } catch (RuntimeException $e) {
+            if (!$homeworkCreated && $storedAttachments) {
+                removeHomeworkAttachments($storedAttachments);
+            }
             $_SESSION['error_message'] = $e->getMessage();
             header('Location: homework.php');
             exit;
@@ -137,11 +182,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         $homework_id = intval($_POST['homework_id']);
 
         try {
+            $attachments_stmt = $pdo->prepare("SELECT attached_files FROM homework WHERE id = ? AND teacher_id = ?");
+            $attachments_stmt->execute([$homework_id, $teacher_id]);
+            $attachments_json = $attachments_stmt->fetchColumn();
+            if ($attachments_json === false) {
+                $_SESSION['error_message'] = 'Домашнее задание не найдено или недоступно.';
+                header('Location: homework.php');
+                exit;
+            }
+
+            $submission_files_stmt = $pdo->prepare("SELECT answer_files FROM homework_completion WHERE homework_id = ?");
+            $submission_files_stmt->execute([$homework_id]);
+            $submissionFiles = [];
+            $submissionMetadataValid = true;
+            foreach ($submission_files_stmt->fetchAll(PDO::FETCH_COLUMN) as $submissionFilesJson) {
+                if (!is_string($submissionFilesJson) || $submissionFilesJson === '') {
+                    continue;
+                }
+                $decodedFiles = json_decode($submissionFilesJson, true);
+                if (!is_array($decodedFiles)) {
+                    $submissionMetadataValid = false;
+                    continue;
+                }
+                $submissionFiles = array_merge($submissionFiles, $decodedFiles);
+            }
+
             $stmt = $pdo->prepare("DELETE FROM homework WHERE id = ? AND teacher_id = ?");
             $stmt->execute([$homework_id, $teacher_id]);
             logUserAction($pdo, 'homework_deleted', json_encode(['homework_id' => $homework_id]));
 
-            $_SESSION['success_message'] = "Домашнее задание удалено!";
+            $attachments = is_string($attachments_json) ? json_decode($attachments_json, true) : [];
+            $homeworkFilesRemoved = is_array($attachments) && removeHomeworkAttachments($attachments);
+            $submissionFilesRemoved = removeHomeworkSubmissionFiles($submissionFiles);
+            if ($submissionMetadataValid && $homeworkFilesRemoved && $submissionFilesRemoved) {
+                $_SESSION['success_message'] = "Домашнее задание удалено!";
+            } else {
+                $_SESSION['error_message'] = 'Домашнее задание удалено, но не удалось удалить некоторые файлы.';
+            }
             header('Location: homework.php');
             exit;
         } catch (PDOException $e) {
@@ -156,7 +233,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 $homework_list = [];
 try {
     $stmt = $pdo->prepare("
-        SELECT h.*, c.name as class_name, s.name as subject_name
+        SELECT h.*, c.name as class_name, s.name as subject_name,
+            (SELECT COUNT(*) FROM homework_completion hc
+             WHERE hc.homework_id = h.id AND hc.submitted_at IS NOT NULL) AS submitted_count,
+            (SELECT COUNT(*) FROM homework_completion hc
+             WHERE hc.homework_id = h.id AND hc.submitted_at IS NOT NULL
+                 AND hc.review_status = 'pending') AS pending_review_count
         FROM homework h
         JOIN classes c ON h.class_id = c.id
         JOIN subjects s ON h.subject_id = s.id
@@ -525,6 +607,46 @@ try {
             margin-bottom: 0;
         }
 
+        .homework-file-hint {
+            display: block;
+            margin-top: 6px;
+            color: #718096;
+            font-size: 12px;
+        }
+
+        .homework-attachments {
+            margin-top: 12px;
+            padding: 12px 15px;
+            border: 1px solid #e0e7f0;
+            border-radius: 8px;
+            background: #f8fafc;
+        }
+
+        .homework-attachment {
+            margin-top: 6px;
+            overflow-wrap: anywhere;
+        }
+
+        .homework-attachment a {
+            color: #2563a6;
+            text-decoration: none;
+        }
+
+        .homework-attachment a:hover {
+            text-decoration: underline;
+        }
+
+        .homework-review-count {
+            display: inline-flex;
+            align-items: center;
+            padding: 5px 9px;
+            border-radius: 999px;
+            background: #dbeafe;
+            color: #1d4ed8;
+            font-size: 12px;
+            font-weight: 600;
+        }
+
         .form-group label {
             display: block;
             margin-bottom: 8px;
@@ -634,7 +756,7 @@ try {
                     <h2 class="section-title">📝 Добавить домашнее задание</h2>
                 </div>
 
-                <form method="POST" class="homework-form">
+                <form method="POST" class="homework-form" enctype="multipart/form-data">
                     <?php echo csrf_field(); ?>
                     <input type="hidden" name="action" value="add_homework">
 
@@ -672,16 +794,28 @@ try {
                             <label>Срок сдачи:</label>
                             <input type="date" name="due_date" required min="<?= $selected_due_date !== '' ? htmlspecialchars($selected_due_date, ENT_QUOTES, 'UTF-8') : date('Y-m-d') ?>" value="<?= htmlspecialchars($selected_due_date, ENT_QUOTES, 'UTF-8') ?>">
                         </div>
-                    </div>
 
-                    <div class="form-group">
-                        <label>Дата урока:</label>
-                        <input type="date" name="lesson_date" value="<?= htmlspecialchars($selected_lesson_date, ENT_QUOTES, 'UTF-8') ?>">
+                        <div class="form-group">
+                            <label>Дата урока:</label>
+                            <input type="date" name="lesson_date" value="<?= htmlspecialchars($selected_lesson_date, ENT_QUOTES, 'UTF-8') ?>">
+                        </div>
                     </div>
 
                     <div class="form-group">
                         <label>Описание задания:</label>
                         <textarea name="description" required rows="4" placeholder="Опишите домашнее задание..."></textarea>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="homework-attachments">Прикрепить файлы (необязательно):</label>
+                        <input
+                            id="homework-attachments"
+                            type="file"
+                            name="attachments[]"
+                            accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.jpg,.jpeg,.png,.gif"
+                            multiple
+                        >
+                        <small class="homework-file-hint">До 5 файлов: не более 10 МБ на файл и 20 МБ суммарно.</small>
                     </div>
 
                     <button type="submit" class="btn btn-success" style="justify-self: start;">
@@ -721,6 +855,12 @@ try {
                                         </div>
                                     </div>
                                     <div class="homework-actions">
+                                        <a href="homework_submissions.php?homework_id=<?= (int)$homework['id'] ?>" class="btn btn-primary">
+                                            📬 Ответы (<?= (int)$homework['submitted_count'] ?>)
+                                        </a>
+                                        <?php if ((int)$homework['pending_review_count'] > 0): ?>
+                                            <span class="homework-review-count">На проверке: <?= (int)$homework['pending_review_count'] ?></span>
+                                        <?php endif; ?>
                                         <form method="POST" style="display: inline;">
                                             <?php echo csrf_field(); ?>
                                             <input type="hidden" name="action" value="delete_homework">
@@ -734,6 +874,30 @@ try {
                                 <div style="background: white; padding: 15px; border-radius: 6px; border: 1px solid #e0e0e0;">
                                     <p style="margin: 0; line-height: 1.6;"><?= nl2br(htmlspecialchars($homework['description'])) ?></p>
                                 </div>
+                                <?php
+                                $homeworkAttachments = json_decode((string)($homework['attached_files'] ?? ''), true);
+                                if (is_array($homeworkAttachments) && $homeworkAttachments):
+                                ?>
+                                    <div class="homework-attachments">
+                                        <strong>Прикрепленные файлы:</strong>
+                                        <?php foreach ($homeworkAttachments as $attachment):
+                                            $filename = is_array($attachment) ? ($attachment['filename'] ?? '') : '';
+                                            $originalName = is_array($attachment) ? ($attachment['original_name'] ?? '') : '';
+                                            if (!is_string($filename) || !isHomeworkAttachmentFilename($filename)) {
+                                                continue;
+                                            }
+                                            if (!is_string($originalName) || $originalName === '') {
+                                                $originalName = $filename;
+                                            }
+                                            ?>
+                                            <div class="homework-attachment">
+                                                <a href="../uploads/homework/<?= rawurlencode($filename) ?>" download="<?= htmlspecialchars($originalName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>">
+                                                    📎 <?= htmlspecialchars($originalName, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') ?>
+                                                </a>
+                                            </div>
+                                        <?php endforeach; ?>
+                                    </div>
+                                <?php endif; ?>
                             </div>
                         <?php endforeach; ?>
                     </div>

@@ -255,6 +255,7 @@ CREATE TABLE `homework` (
   `description` TEXT DEFAULT NULL,
   `due_date` DATE DEFAULT NULL,
   `lesson_date` DATE DEFAULT NULL,
+  `attached_files` JSON DEFAULT NULL,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   KEY `idx_homework_class_subject_lesson_date` (`class_id`, `subject_id`, `lesson_date`)
@@ -267,6 +268,10 @@ CREATE TABLE `homework_completion` (
   `status` ENUM('not_done','done','late') DEFAULT 'not_done',
   `submitted_at` TIMESTAMP NULL DEFAULT NULL,
   `student_comment` TEXT DEFAULT NULL,
+  `answer_files` JSON DEFAULT NULL,
+  `review_status` ENUM('pending','reviewed','returned') NOT NULL DEFAULT 'pending',
+  `review_comment` TEXT DEFAULT NULL,
+  `reviewed_at` TIMESTAMP NULL DEFAULT NULL,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_homework_student` (`homework_id`, `student_id`)

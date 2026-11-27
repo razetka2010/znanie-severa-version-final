@@ -301,11 +301,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     };
 
     try {
-        if (!in_array($action, ['set_grade', 'set_attendance', 'clear_grade', 'set_lesson_type'], true)) {
+        if (!in_array($action, ['set_grade', 'set_attendance', 'clear_grade', 'set_lesson_type', 'bulk_set_grade'], true)) {
             throw new InvalidArgumentException('Неизвестное действие.');
         }
         if ($selected_class_id < 1 || $selected_subject_id < 1
-            || ($action !== 'set_lesson_type' && $student_id < 1)) {
+            || (!in_array($action, ['set_lesson_type', 'bulk_set_grade'], true) && $student_id < 1)) {
             throw new InvalidArgumentException('Некорректно указаны класс, предмет или ученик.');
         }
 
@@ -331,6 +331,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $school_id,
                 $lesson_date
             ]);
+        } elseif ($action === 'bulk_set_grade') {
+            $bulk_grade_entries = json_decode((string)($_POST['grades'] ?? ''), true);
+            if (!is_array($bulk_grade_entries) || count($bulk_grade_entries) < 1 || count($bulk_grade_entries) > 500) {
+                throw new InvalidArgumentException('Выберите от 1 до 500 учеников для пакетного ввода.');
+            }
+
+            $bulk_student_ids = [];
+            $bulk_grade_values = [];
+            foreach ($bulk_grade_entries as $entry) {
+                if (!is_array($entry)) {
+                    throw new InvalidArgumentException('Некорректный список оценок.');
+                }
+
+                $entry_student_id = filter_var($entry['student_id'] ?? null, FILTER_VALIDATE_INT);
+                $entry_grade_value = trim((string)($entry['grade_value'] ?? ''));
+                if (!$entry_student_id || $entry_student_id < 1 || !in_array($entry_grade_value, ['2', '3', '4', '5', 'Б', 'От', 'УП'], true)) {
+                    throw new InvalidArgumentException('Укажите ученика и допустимую оценку для каждой строки.');
+                }
+                if (isset($bulk_grade_values[$entry_student_id])) {
+                    throw new InvalidArgumentException('В списке ученик указан больше одного раза.');
+                }
+
+                $bulk_student_ids[] = (int)$entry_student_id;
+                $bulk_grade_values[(int)$entry_student_id] = $entry_grade_value;
+            }
+
+            $student_placeholders = implode(',', array_fill(0, count($bulk_student_ids), '?'));
+            $access_stmt = $pdo->prepare("
+                SELECT DISTINCT student.id
+                FROM users student
+                JOIN classes c ON c.id = student.class_id AND c.school_id = student.school_id
+                JOIN schedule sch ON sch.class_id = student.class_id
+                    AND sch.subject_id = ?
+                    AND sch.teacher_id = ?
+                    AND sch.school_id = student.school_id
+                    AND sch.lesson_date = ?
+                JOIN subjects subj ON subj.id = sch.subject_id AND subj.school_id = student.school_id
+                WHERE student.id IN ($student_placeholders)
+                    AND student.class_id = ? AND student.school_id = ?
+                    AND student.is_active = 1 AND c.is_active = 1
+            ");
+            $access_stmt->execute(array_merge(
+                [$selected_subject_id, $teacher_id, $lesson_date],
+                $bulk_student_ids,
+                [$selected_class_id, $school_id]
+            ));
+            if (count($access_stmt->fetchAll(PDO::FETCH_COLUMN)) !== count($bulk_student_ids)) {
+                throw new InvalidArgumentException('Один или несколько учеников не относятся к этому классу или уроку.');
+            }
         } else {
             $access_stmt = $pdo->prepare("
                 SELECT 1
@@ -355,7 +404,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $school_id
             ]);
         }
-        if (!$access_stmt->fetchColumn()) {
+        if ($action !== 'bulk_set_grade' && !$access_stmt->fetchColumn()) {
             throw new InvalidArgumentException($action === 'set_lesson_type'
                 ? 'У вас нет доступа к этому уроку.'
                 : 'У вас нет доступа к этому ученику и уроку.');
@@ -403,6 +452,149 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'grade_type_id' => $grade_type_id
             ], JSON_UNESCAPED_UNICODE));
             $respond(200, ['ok' => true, 'message' => 'Тип работы сохранён.']);
+        }
+
+        if ($action === 'bulk_set_grade') {
+            if (empty($grade_types) || empty($grade_weights)) {
+                throw new InvalidArgumentException('Сначала настройте типы и веса оценок: school_admin/grade_types.php.');
+            }
+
+            $type_stmt = $pdo->prepare("
+                SELECT gt.min_score, gt.max_score, gt.default_weight_id,
+                       default_gw.weight AS default_weight_value,
+                       default_gw.is_active AS default_weight_active
+                FROM grade_types gt
+                LEFT JOIN grade_weights default_gw
+                    ON default_gw.id = gt.default_weight_id AND default_gw.school_id = gt.school_id
+                WHERE gt.id = ? AND gt.school_id = ? AND gt.is_active = 1
+            ");
+            $type_stmt->execute([$grade_type_id, $school_id]);
+            $grade_type = $type_stmt->fetch();
+            if (!$grade_type) {
+                throw new InvalidArgumentException('Выберите активный тип оценки.');
+            }
+
+            $grade_weight_id = $grade_type['default_weight_id'] !== null
+                && (int)($grade_type['default_weight_active'] ?? 0) === 1
+                ? (int)$grade_type['default_weight_id']
+                : null;
+
+            foreach ($bulk_grade_values as $bulk_grade_value) {
+                if (isNumericGrade($bulk_grade_value)
+                    && ((int)$bulk_grade_value < $grade_type['min_score'] || (int)$bulk_grade_value > $grade_type['max_score'])) {
+                    throw new InvalidArgumentException('Оценка не входит в диапазон выбранного типа работы.');
+                }
+            }
+
+            $saved_grades = [];
+            $skipped_grades = [];
+            $pdo->beginTransaction();
+            try {
+                $existing_bulk_stmt = $pdo->prepare("
+                    SELECT grade_value
+                    FROM grades
+                    WHERE student_id = ? AND teacher_id = ? AND subject_id = ? AND lesson_date = ?
+                    LIMIT 1
+                    FOR UPDATE
+                ");
+                $insert_bulk_stmt = $pdo->prepare("
+                    INSERT INTO grades
+                        (student_id, teacher_id, subject_id, grade_value, grade_type_id, grade_weight_id, lesson_date, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, NOW())
+                ");
+
+                foreach ($bulk_grade_values as $bulk_student_id => $bulk_grade_value) {
+                    $existing_bulk_stmt->execute([
+                        $bulk_student_id,
+                        $teacher_id,
+                        $selected_subject_id,
+                        $lesson_date
+                    ]);
+                    $existing_bulk_grade = $existing_bulk_stmt->fetchColumn();
+                    if ($existing_bulk_grade !== false) {
+                        $skipped_grades[] = [
+                            'student_id' => (int)$bulk_student_id,
+                            'grade_value' => (string)$existing_bulk_grade
+                        ];
+                        continue;
+                    }
+
+                    $insert_bulk_stmt->execute([
+                        $bulk_student_id,
+                        $teacher_id,
+                        $selected_subject_id,
+                        $bulk_grade_value,
+                        $grade_type_id,
+                        $grade_weight_id,
+                        $lesson_date
+                    ]);
+                    $saved_grades[] = [
+                        'student_id' => (int)$bulk_student_id,
+                        'grade_value' => $bulk_grade_value,
+                        'grade_type_id' => $grade_type_id,
+                        'grade_weight_id' => $grade_weight_id
+                    ];
+                    logUserAction($pdo, 'grade_changed', json_encode([
+                        'student_id' => (int)$bulk_student_id,
+                        'subject_id' => $selected_subject_id,
+                        'lesson_date' => $lesson_date,
+                        'value' => $bulk_grade_value,
+                        'grade_type_id' => $grade_type_id,
+                        'grade_weight_id' => $grade_weight_id,
+                        'bulk' => true
+                    ], JSON_UNESCAPED_UNICODE));
+                }
+
+                if ($saved_grades) {
+                    $saved_student_ids = array_column($saved_grades, 'student_id');
+                    $saved_placeholders = implode(',', array_fill(0, count($saved_student_ids), '?'));
+                    $average_stmt = $pdo->prepare("
+                        SELECT g.student_id, g.grade_value, g.grade_weight_id, g.grade_type_id,
+                               gw.weight AS grade_weight_value, gt.default_weight_id,
+                               default_gw.weight AS default_weight_value,
+                               default_gw.is_active AS default_weight_active
+                        FROM grades g
+                        LEFT JOIN grade_weights gw ON gw.id = g.grade_weight_id AND gw.school_id = ?
+                        LEFT JOIN grade_types gt ON gt.id = g.grade_type_id AND gt.school_id = ?
+                        LEFT JOIN grade_weights default_gw
+                            ON default_gw.id = gt.default_weight_id AND default_gw.school_id = ?
+                        WHERE g.student_id IN ($saved_placeholders)
+                            AND g.teacher_id = ? AND g.subject_id = ?
+                            AND g.lesson_date BETWEEN ? AND ?
+                    ");
+                    $average_stmt->execute(array_merge(
+                        [$school_id, $school_id, $school_id],
+                        $saved_student_ids,
+                        [$teacher_id, $selected_subject_id, $period['start_date'], $period['end_date']]
+                    ));
+                    $grades_by_student = [];
+                    foreach ($average_stmt->fetchAll() as $average_grade) {
+                        $grades_by_student[(int)$average_grade['student_id']][] = $average_grade;
+                    }
+
+                    foreach ($saved_grades as &$saved_grade) {
+                        $student_average = calculateWeightedAverage($grades_by_student[$saved_grade['student_id']] ?? []);
+                        $saved_grade['average'] = $student_average;
+                    }
+                    unset($saved_grade);
+                }
+
+                $pdo->commit();
+            } catch (Throwable $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $e;
+            }
+
+            $respond(200, [
+                'ok' => true,
+                'message' => 'Пакетная запись завершена.',
+                'saved' => $saved_grades,
+                'skipped' => $skipped_grades,
+                'grade_type_id' => $grade_type_id,
+                'grade_weight_id' => $grade_weight_id
+            ]);
         }
 
         $existing_stmt = $pdo->prepare("
@@ -590,6 +782,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'grade_weight_id' => $new_grade['grade_weight_id'] ?? null
         ]);
     } catch (InvalidArgumentException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
         $message = $e->getMessage();
         error_log(basename(__FILE__) . ': ' . $message);
         $respond(422, [
@@ -600,6 +795,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'average' => null
         ]);
     } catch (PDOException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
         $message = publicErrorMessage($e, basename(__FILE__));
         $respond(500, [
             'ok' => false,
@@ -970,6 +1168,21 @@ foreach ($class_students as $student) {
             margin-top: 20px;
         }
 
+        .journal-app {
+            overscroll-behavior-x: contain;
+        }
+
+        .journal-app:focus-visible {
+            outline: 3px solid rgba(37, 99, 235, 0.24);
+            outline-offset: 2px;
+        }
+
+        .journal-scroll-hint {
+            margin: 0 0 10px;
+            color: #64748b;
+            font-size: 12px;
+        }
+
         .journal-table {
             width: 100%;
             border-collapse: collapse;
@@ -1019,16 +1232,6 @@ foreach ($class_students as $student) {
             text-decoration: underline;
         }
 
-        .column-grade-type-status {
-            margin-left: 4px;
-            font-size: 11px;
-            color: #2e7d32;
-        }
-
-        .column-grade-type-status.is-error {
-            color: #c62828;
-        }
-
         .month-header {
             background: #1976d2;
             color: white;
@@ -1060,6 +1263,7 @@ foreach ($class_students as $student) {
             .filter-form {
                 grid-template-columns: minmax(0, 1fr);
             }
+
         }
 
         .form-group {
@@ -1166,7 +1370,7 @@ foreach ($class_students as $student) {
 
             <!-- Таблица оценок -->
             <?php if ($selected_class_id && $selected_subject_id && $selected_period): ?>
-                <div class="journal-container journal-app"
+                <div class="journal-container journal-app" role="region" tabindex="0" aria-label="Журнал оценок. Прокручивайте по горизонтали, чтобы увидеть все даты."
                      data-class-id="<?= (int)$selected_class_id ?>"
                      data-subject-id="<?= (int)$selected_subject_id ?>"
                      data-period-id="<?= (int)$selected_period_id ?>"
@@ -1203,6 +1407,55 @@ foreach ($class_students as $student) {
                             <p>Для выбранного класса и предмета нет запланированных уроков</p>
                         </div>
                     <?php else: ?>
+                        <?php if (!empty($grade_types) && !empty($grade_weights)
+                            && !((int)$selected_period['is_locked'] === 1 && !hasPermission('edit_locked_periods'))): ?>
+                            <details class="bulk-grade-tool">
+                                <summary>Массово выставить оценки</summary>
+                                <div class="bulk-grade-toolbar">
+                                    <label>
+                                        Дата урока
+                                        <select class="bulk-grade-date">
+                                            <?php foreach ($lesson_dates as $date): ?>
+                                                <option value="<?= htmlspecialchars($date['full_date'], ENT_QUOTES, 'UTF-8') ?>">
+                                                    <?= htmlspecialchars($date['display_date'], ENT_QUOTES, 'UTF-8') ?>
+                                                </option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                    </label>
+                                    <label>
+                                        Общая оценка
+                                        <select class="bulk-grade-common-value">
+                                            <option value="">Выберите оценку</option>
+                                            <?php foreach (['5', '4', '3', '2', 'Б', 'От', 'УП'] as $value): ?>
+                                                <option value="<?= htmlspecialchars($value, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($value, ENT_QUOTES, 'UTF-8') ?></option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                    </label>
+                                    <button type="button" class="btn btn-secondary bulk-grade-select-ungraded">Выбрать всех без оценки</button>
+                                    <button type="button" class="btn btn-secondary bulk-grade-apply-common">Применить к выбранным</button>
+                                    <button type="button" class="btn btn-secondary bulk-grade-clear-selection">Снять выбор</button>
+                                </div>
+                                <p class="bulk-grade-status" role="status" aria-live="polite">Выберите дату и учеников. Оценки пока не сохранены.</p>
+                                <div class="bulk-grade-student-list">
+                                    <?php foreach ($class_students as $student): ?>
+                                        <div class="bulk-grade-student" data-student-id="<?= (int)$student['id'] ?>">
+                                            <label class="bulk-grade-student-name">
+                                                <input type="checkbox" class="bulk-grade-student-checkbox">
+                                                <span><?= htmlspecialchars($student['full_name'], ENT_QUOTES, 'UTF-8') ?></span>
+                                            </label>
+                                            <select class="bulk-grade-student-value" aria-label="Оценка ученика <?= htmlspecialchars($student['full_name'], ENT_QUOTES, 'UTF-8') ?>" disabled>
+                                                <option value="">Выберите оценку</option>
+                                                <?php foreach (['5', '4', '3', '2', 'Б', 'От', 'УП'] as $value): ?>
+                                                    <option value="<?= htmlspecialchars($value, ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars($value, ENT_QUOTES, 'UTF-8') ?></option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                            <span class="bulk-grade-student-status"></span>
+                                        </div>
+                                    <?php endforeach; ?>
+                                </div>
+                                <button type="button" class="btn btn-primary bulk-grade-save" disabled>Сохранить оценки</button>
+                            </details>
+                        <?php endif; ?>
                         <table class="journal-table">
                             <thead>
                             <tr>
@@ -1261,7 +1514,6 @@ foreach ($class_students as $student) {
                                                 </option>
                                             <?php endforeach; ?>
                                         </select>
-                                        <span class="column-grade-type-status" role="status" aria-live="polite" hidden></span>
                                     </th>
                                 <?php endforeach; ?>
                                 <th class="average-cell">Средняя</th>

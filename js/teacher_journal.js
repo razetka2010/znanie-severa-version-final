@@ -22,6 +22,34 @@ document.addEventListener('DOMContentLoaded', function () {
         messageElement.hidden = false;
     }
 
+    function showJournalToast(message, type) {
+        let stack = document.querySelector('.journal-toast-stack');
+        if (!stack) {
+            stack = document.createElement('div');
+            stack.className = 'journal-toast-stack';
+            stack.setAttribute('role', 'status');
+            stack.setAttribute('aria-live', 'polite');
+            stack.setAttribute('aria-atomic', 'false');
+            document.body.appendChild(stack);
+        }
+
+        while (stack.children.length >= 3) {
+            stack.firstElementChild.remove();
+        }
+
+        const toast = document.createElement('div');
+        toast.className = `journal-toast is-${type}`;
+        toast.textContent = message;
+        stack.appendChild(toast);
+
+        window.setTimeout(function () {
+            toast.classList.add('is-leaving');
+            window.setTimeout(function () {
+                toast.remove();
+            }, 180);
+        }, 3500);
+    }
+
     function updateCellDisplay(cell, gradeValue, attendanceStatus) {
         cell.dataset.gradeValue = gradeValue || '';
         cell.dataset.attendanceStatus = attendanceStatus;
@@ -234,7 +262,6 @@ document.addEventListener('DOMContentLoaded', function () {
 
     async function saveColumnGradeType(select) {
         const header = select.closest('.date-header');
-        const status = header.querySelector('.column-grade-type-status');
         const previousValue = select.dataset.savedValue;
         const payload = new FormData();
         payload.append('csrf_token', csrfToken);
@@ -246,7 +273,6 @@ document.addEventListener('DOMContentLoaded', function () {
         payload.append('grade_type_id', select.value);
 
         select.disabled = true;
-        status.hidden = true;
 
         try {
             const response = await fetch(window.location.href, {
@@ -269,14 +295,10 @@ document.addEventListener('DOMContentLoaded', function () {
                 throw new Error(result.message || 'Не удалось сохранить тип работы.');
             }
             select.dataset.savedValue = select.value;
-            status.textContent = result.message || 'Тип работы сохранён.';
-            status.classList.remove('is-error');
-            status.hidden = false;
+            showJournalToast('Тип работы сохранён!', 'success');
         } catch (error) {
             select.value = previousValue;
-            status.textContent = error.message || 'Ошибка соединения. Тип работы не сохранён.';
-            status.classList.add('is-error');
-            status.hidden = false;
+            showJournalToast(error.message || 'Ошибка соединения. Тип работы не сохранён.', 'error');
         } finally {
             select.disabled = false;
         }
@@ -288,6 +310,284 @@ document.addEventListener('DOMContentLoaded', function () {
             saveColumnGradeType(this);
         });
     });
+
+    const bulkGradeTool = journal.querySelector('.bulk-grade-tool');
+    if (bulkGradeTool) {
+        const dateSelect = bulkGradeTool.querySelector('.bulk-grade-date');
+        const commonValueSelect = bulkGradeTool.querySelector('.bulk-grade-common-value');
+        const selectUngradedButton = bulkGradeTool.querySelector('.bulk-grade-select-ungraded');
+        const applyCommonButton = bulkGradeTool.querySelector('.bulk-grade-apply-common');
+        const clearSelectionButton = bulkGradeTool.querySelector('.bulk-grade-clear-selection');
+        const saveButton = bulkGradeTool.querySelector('.bulk-grade-save');
+        const statusElement = bulkGradeTool.querySelector('.bulk-grade-status');
+        const studentRows = Array.from(bulkGradeTool.querySelectorAll('.bulk-grade-student'));
+        const cellsByKey = new Map();
+        let isSavingBulkGrades = false;
+        let currentDate = dateSelect.value;
+
+        journal.querySelectorAll('.journal-cell').forEach(cell => {
+            cellsByKey.set(`${cell.dataset.studentId}:${cell.dataset.lessonDate}`, cell);
+        });
+
+        function setBulkStatus(message, isError) {
+            statusElement.textContent = message;
+            statusElement.classList.toggle('is-error', Boolean(isError));
+        }
+
+        function updateBulkSaveState() {
+            const selectedRows = studentRows.filter(row => row.querySelector('.bulk-grade-student-checkbox').checked);
+            const hasMissingValues = selectedRows.some(row => !row.querySelector('.bulk-grade-student-value').value);
+            saveButton.disabled = isSavingBulkGrades || selectedRows.length === 0 || hasMissingValues;
+        }
+
+        function refreshBulkRows() {
+            studentRows.forEach(row => {
+                const studentId = row.dataset.studentId;
+                const cell = cellsByKey.get(`${studentId}:${dateSelect.value}`);
+                const checkbox = row.querySelector('.bulk-grade-student-checkbox');
+                const valueSelect = row.querySelector('.bulk-grade-student-value');
+                const rowStatus = row.querySelector('.bulk-grade-student-status');
+                const existingValue = cell ? cell.dataset.gradeValue : '';
+
+                row.classList.remove('has-error');
+                row.querySelector('.bulk-grade-student-status').classList.remove('is-error');
+                if (!cell) {
+                    checkbox.checked = false;
+                    checkbox.disabled = true;
+                    valueSelect.value = '';
+                    valueSelect.disabled = true;
+                    row.classList.add('is-existing');
+                    rowStatus.textContent = 'Для выбранной даты ячейка недоступна.';
+                } else if (existingValue) {
+                    checkbox.checked = false;
+                    checkbox.disabled = true;
+                    valueSelect.value = '';
+                    valueSelect.disabled = true;
+                    row.classList.add('is-existing');
+                    rowStatus.textContent = `Уже выставлена оценка ${existingValue} — массово не изменяется.`;
+                } else {
+                    checkbox.disabled = isSavingBulkGrades;
+                    valueSelect.disabled = isSavingBulkGrades || !checkbox.checked;
+                    row.classList.remove('is-existing');
+                    rowStatus.textContent = '';
+                }
+            });
+            updateBulkSaveState();
+        }
+
+        function getBulkEntries() {
+            return studentRows
+                .filter(row => row.querySelector('.bulk-grade-student-checkbox').checked)
+                .map(row => ({
+                    row,
+                    student_id: row.dataset.studentId,
+                    grade_value: row.querySelector('.bulk-grade-student-value').value
+                }));
+        }
+
+        dateSelect.addEventListener('change', function () {
+            const hasPendingSelection = studentRows.some(row =>
+                row.querySelector('.bulk-grade-student-checkbox').checked
+                || row.querySelector('.bulk-grade-student-value').value
+            );
+            if (hasPendingSelection && !window.confirm('Есть несохранённые оценки. Сменить дату и очистить их?')) {
+                dateSelect.value = currentDate;
+                return;
+            }
+
+            studentRows.forEach(row => {
+                row.querySelector('.bulk-grade-student-checkbox').checked = false;
+                row.querySelector('.bulk-grade-student-value').value = '';
+            });
+            currentDate = dateSelect.value;
+            setBulkStatus('Выберите учеников и оценку. Уже выставленные оценки будут пропущены.', false);
+            refreshBulkRows();
+        });
+
+        studentRows.forEach(row => {
+            const checkbox = row.querySelector('.bulk-grade-student-checkbox');
+            const valueSelect = row.querySelector('.bulk-grade-student-value');
+
+            checkbox.addEventListener('change', function () {
+                valueSelect.disabled = isSavingBulkGrades || !checkbox.checked;
+                if (!checkbox.checked) {
+                    valueSelect.value = '';
+                }
+                row.classList.remove('has-error');
+                updateBulkSaveState();
+            });
+
+            valueSelect.addEventListener('change', function () {
+                row.classList.remove('has-error');
+                row.querySelector('.bulk-grade-student-status').classList.remove('is-error');
+                row.querySelector('.bulk-grade-student-status').textContent = '';
+                updateBulkSaveState();
+            });
+        });
+
+        selectUngradedButton.addEventListener('click', function () {
+            let selectedCount = 0;
+            studentRows.forEach(row => {
+                const checkbox = row.querySelector('.bulk-grade-student-checkbox');
+                if (!checkbox.disabled) {
+                    checkbox.checked = true;
+                    row.querySelector('.bulk-grade-student-value').disabled = false;
+                    selectedCount++;
+                }
+            });
+            setBulkStatus(selectedCount
+                ? `Выбрано учеников без оценки: ${selectedCount}. Примените общую оценку или укажите разные оценки.`
+                : 'На эту дату нет учеников без оценки.', false);
+            updateBulkSaveState();
+        });
+
+        applyCommonButton.addEventListener('click', function () {
+            const selectedRows = studentRows.filter(row => row.querySelector('.bulk-grade-student-checkbox').checked);
+            if (!selectedRows.length) {
+                setBulkStatus('Сначала выберите учеников.', true);
+                return;
+            }
+            if (!commonValueSelect.value) {
+                setBulkStatus('Сначала выберите общую оценку.', true);
+                return;
+            }
+
+            selectedRows.forEach(row => {
+                row.querySelector('.bulk-grade-student-value').value = commonValueSelect.value;
+                row.classList.remove('has-error');
+            });
+            setBulkStatus(`Оценка ${commonValueSelect.value} применена к ${selectedRows.length} ученикам. При необходимости измените отдельные оценки.`, false);
+            updateBulkSaveState();
+        });
+
+        clearSelectionButton.addEventListener('click', function () {
+            studentRows.forEach(row => {
+                row.querySelector('.bulk-grade-student-checkbox').checked = false;
+                row.querySelector('.bulk-grade-student-value').value = '';
+            });
+            refreshBulkRows();
+            setBulkStatus('Выбор и несохранённые оценки очищены.', false);
+        });
+
+        saveButton.addEventListener('click', async function () {
+            const entries = getBulkEntries();
+            if (!entries.length) {
+                setBulkStatus('Выберите хотя бы одного ученика.', true);
+                return;
+            }
+            const missingEntries = entries.filter(entry => !entry.grade_value);
+            if (missingEntries.length) {
+                missingEntries.forEach(entry => {
+                    entry.row.classList.add('has-error');
+                    const rowStatus = entry.row.querySelector('.bulk-grade-student-status');
+                    rowStatus.textContent = 'Выберите оценку.';
+                    rowStatus.classList.add('is-error');
+                });
+                setBulkStatus('Укажите оценку для каждого выбранного ученика.', true);
+                updateBulkSaveState();
+                return;
+            }
+
+            const lessonHeader = Array.from(journal.querySelectorAll('.date-header'))
+                .find(header => header.dataset.lessonDate === dateSelect.value);
+            const gradeTypeSelect = lessonHeader ? lessonHeader.querySelector('.column-grade-type') : null;
+            if (!gradeTypeSelect) {
+                setBulkStatus('Не удалось определить тип работы для выбранной даты.', true);
+                return;
+            }
+
+            const payload = new FormData();
+            payload.append('csrf_token', csrfToken);
+            payload.append('action', 'bulk_set_grade');
+            payload.append('class_id', journal.dataset.classId);
+            payload.append('subject_id', journal.dataset.subjectId);
+            payload.append('period_id', journal.dataset.periodId);
+            payload.append('lesson_date', dateSelect.value);
+            payload.append('grade_type_id', gradeTypeSelect.value);
+            payload.append('grades', JSON.stringify(entries.map(entry => ({
+                student_id: entry.student_id,
+                grade_value: entry.grade_value
+            }))));
+
+            isSavingBulkGrades = true;
+            saveButton.disabled = true;
+            selectUngradedButton.disabled = true;
+            applyCommonButton.disabled = true;
+            clearSelectionButton.disabled = true;
+            dateSelect.disabled = true;
+            commonValueSelect.disabled = true;
+            refreshBulkRows();
+            setBulkStatus('Сохраняем оценки…', false);
+
+            try {
+                const response = await fetch(window.location.href, {
+                    method: 'POST',
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    body: payload,
+                    credentials: 'same-origin'
+                });
+                let result;
+                try {
+                    result = await response.json();
+                } catch (error) {
+                    throw new Error('Сервер вернул некорректный ответ. Обновите страницу и повторите действие.');
+                }
+                if (!response.ok || !result.ok) {
+                    throw new Error(result.message || 'Не удалось сохранить пакет оценок.');
+                }
+
+                (result.saved || []).forEach(saved => {
+                    const cell = cellsByKey.get(`${saved.student_id}:${dateSelect.value}`);
+                    if (cell) {
+                        updateCellDisplay(cell, saved.grade_value, cell.dataset.attendanceStatus || 'present');
+                        cell.dataset.gradeTypeId = String(saved.grade_type_id || '');
+                        cell.dataset.gradeWeightId = saved.grade_weight_id ? String(saved.grade_weight_id) : '';
+                        updateAverage(cell, saved.average);
+                    }
+                    const row = studentRows.find(item => item.dataset.studentId === String(saved.student_id));
+                    if (row) {
+                        row.querySelector('.bulk-grade-student-checkbox').checked = false;
+                        row.querySelector('.bulk-grade-student-value').value = '';
+                    }
+                });
+
+                (result.skipped || []).forEach(skipped => {
+                    const cell = cellsByKey.get(`${skipped.student_id}:${dateSelect.value}`);
+                    if (cell) {
+                        updateCellDisplay(cell, skipped.grade_value, cell.dataset.attendanceStatus || 'present');
+                    }
+                    const row = studentRows.find(item => item.dataset.studentId === String(skipped.student_id));
+                    if (row) {
+                        row.querySelector('.bulk-grade-student-checkbox').checked = false;
+                        row.querySelector('.bulk-grade-student-value').value = '';
+                    }
+                });
+
+                refreshBulkRows();
+                const savedCount = (result.saved || []).length;
+                const skippedCount = (result.skipped || []).length;
+                const summary = `Сохранено: ${savedCount}. Уже выставленные оценки пропущены: ${skippedCount}.`;
+                setBulkStatus(summary, false);
+                showJournalToast(summary, 'success');
+            } catch (error) {
+                setBulkStatus(error.message || 'Ошибка соединения. Оценки не сохранены.', true);
+                showJournalToast(error.message || 'Ошибка соединения. Оценки не сохранены.', 'error');
+            } finally {
+                isSavingBulkGrades = false;
+                selectUngradedButton.disabled = false;
+                applyCommonButton.disabled = false;
+                clearSelectionButton.disabled = false;
+                dateSelect.disabled = false;
+                commonValueSelect.disabled = false;
+                refreshBulkRows();
+            }
+        });
+
+        refreshBulkRows();
+    }
 
     document.addEventListener('click', async function (event) {
         const trigger = event.target.closest('.journal-cell-trigger');

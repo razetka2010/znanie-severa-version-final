@@ -472,6 +472,121 @@ table th {
     font-size: 11px;
 }
 
+.bulk-grade-tool {
+    margin: 0 0 16px;
+    padding: 14px;
+    border: 1px solid #dbe4f0;
+    border-radius: 12px;
+    background: #f8fafc;
+}
+
+.bulk-grade-tool > summary {
+    color: #1e3a8a;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.bulk-grade-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 10px;
+    margin-top: 14px;
+}
+
+.bulk-grade-toolbar label {
+    display: grid;
+    gap: 5px;
+    color: #475569;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.bulk-grade-toolbar select,
+.bulk-grade-student-value {
+    min-height: 38px;
+    padding: 6px 9px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #fff;
+    color: #1f2937;
+    font: inherit;
+}
+
+.bulk-grade-student-value {
+    width: 120px;
+}
+
+.bulk-grade-status {
+    min-height: 22px;
+    margin: 12px 0 8px;
+    color: #475569;
+    font-size: 13px;
+}
+
+.bulk-grade-status.is-error,
+.bulk-grade-student-status.is-error {
+    color: #b91c1c;
+}
+
+.bulk-grade-student-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 8px;
+    max-height: 300px;
+    margin-bottom: 12px;
+    overflow-y: auto;
+}
+
+.bulk-grade-student {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 120px;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 8px 10px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background: #fff;
+}
+
+.bulk-grade-student.is-existing {
+    background: #f1f5f9;
+}
+
+.bulk-grade-student.has-error {
+    border-color: #ef4444;
+    background: #fef2f2;
+}
+
+.bulk-grade-student-name {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 8px;
+    color: #1f2937;
+    font-size: 13px;
+}
+
+.bulk-grade-student-name span {
+    overflow-wrap: anywhere;
+}
+
+.bulk-grade-student-checkbox {
+    width: 17px;
+    height: 17px;
+    flex: 0 0 auto;
+}
+
+.bulk-grade-student-status {
+    grid-column: 1 / -1;
+    color: #64748b;
+    font-size: 12px;
+}
+
+.bulk-grade-save {
+    min-width: 180px;
+}
+
 .journal-cell-container {
     min-width: 66px;
     position: relative;
@@ -506,6 +621,30 @@ table th {
 .journal-cell-value.is-empty {
     color: #94a3b8;
     font-size: 15px;
+}
+
+.journal-cell[data-grade-value="2"] .journal-cell-trigger {
+    border-color: #fca5a5;
+    background: #fee2e2;
+    color: #b91c1c;
+}
+
+.journal-cell[data-grade-value="3"] .journal-cell-trigger {
+    border-color: #fdba74;
+    background: #ffedd5;
+    color: #c2410c;
+}
+
+.journal-cell[data-grade-value="4"] .journal-cell-trigger {
+    border-color: #93c5fd;
+    background: #dbeafe;
+    color: #1d4ed8;
+}
+
+.journal-cell[data-grade-value="5"] .journal-cell-trigger {
+    border-color: #86efac;
+    background: #dcfce7;
+    color: #15803d;
 }
 
 .journal-cell-trigger:hover,
@@ -681,6 +820,22 @@ table th {
         width: min(340px, calc(100vw - 24px));
         max-height: calc(100vh - 24px);
     }
+
+    .bulk-grade-toolbar {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .bulk-grade-toolbar label,
+    .bulk-grade-toolbar select,
+    .bulk-grade-toolbar .btn,
+    .bulk-grade-save {
+        width: 100%;
+    }
+
+    .bulk-grade-student-list {
+        grid-template-columns: minmax(0, 1fr);
+    }
 }
 
 .alert {
@@ -755,5 +910,153 @@ table th {
 
     .sidebar-nav .nav-menu {
         grid-template-columns: 1fr;
+    }
+}
+
+.journal-container.journal-app {
+    padding: 14px;
+    scrollbar-width: thin;
+    scrollbar-color: #aab8ca #f1f5f9;
+}
+
+.journal-container.journal-app .journal-table {
+    display: table;
+    width: 100%;
+    min-width: max(760px, 100%);
+    table-layout: fixed;
+    font-size: 12px;
+    white-space: normal;
+}
+
+.journal-container.journal-app .journal-table th,
+.journal-container.journal-app .journal-table td {
+    padding: 5px 3px;
+}
+
+.journal-container.journal-app .journal-table .student-name-cell {
+    width: 145px;
+    min-width: 130px;
+    max-width: 160px;
+    padding: 5px 8px;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.journal-container.journal-app .journal-table th.date-header {
+    width: 44px;
+    min-width: 44px;
+    max-width: 44px;
+    padding: 4px 2px;
+    font-size: 11px;
+}
+
+.journal-container.journal-app .column-grade-type {
+    min-height: 23px !important;
+    height: 23px;
+    margin-top: 3px;
+    padding: 1px 2px;
+    font-size: 9px;
+}
+
+.journal-container.journal-app .journal-cell-container {
+    width: 44px;
+    min-width: 44px;
+}
+
+.journal-container.journal-app .journal-cell-trigger {
+    width: 32px;
+    min-width: 32px;
+    height: 32px;
+    border-radius: 7px;
+    font-size: 14px;
+}
+
+.journal-container.journal-app .average-cell {
+    width: 64px;
+    min-width: 60px;
+    padding: 5px 3px;
+    font-size: 11px;
+}
+
+@media (max-width: 768px) {
+    .journal-container.journal-app {
+        padding: 12px;
+    }
+
+    .journal-container.journal-app .journal-table {
+        min-width: 760px;
+    }
+
+    .journal-container.journal-app .journal-table th.date-header {
+        width: 68px;
+        min-width: 68px;
+        max-width: 68px;
+    }
+
+    .journal-container.journal-app .journal-cell-container {
+        width: 68px;
+        min-width: 56px;
+    }
+
+    .journal-container.journal-app .journal-cell-trigger {
+        width: 42px;
+        min-width: 42px;
+        height: 40px;
+        font-size: 16px;
+    }
+}
+
+.journal-toast-stack {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 10000;
+    display: grid;
+    width: min(360px, calc(100vw - 32px));
+    gap: 8px;
+    pointer-events: none;
+}
+
+.journal-toast {
+    padding: 13px 16px;
+    border: 1px solid #dce5ef;
+    border-left: 4px solid #2e9b69;
+    border-radius: 11px;
+    background: #fff;
+    box-shadow: 0 12px 30px rgba(24, 39, 61, 0.18);
+    color: #26364d;
+    font-size: 14px;
+    font-weight: 650;
+    line-height: 1.4;
+    pointer-events: auto;
+    animation: journal-toast-enter 0.2s ease-out;
+}
+
+.journal-toast.is-error {
+    border-left-color: #d04444;
+}
+
+.journal-toast.is-leaving {
+    opacity: 0;
+    transform: translateX(12px);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+@keyframes journal-toast-enter {
+    from {
+        opacity: 0;
+        transform: translateX(12px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@media (max-width: 480px) {
+    .journal-toast-stack {
+        top: 12px;
+        right: 12px;
+        width: calc(100vw - 24px);
     }
 }

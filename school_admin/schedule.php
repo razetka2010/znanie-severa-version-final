@@ -420,6 +420,32 @@ foreach ($schedule as $lesson) {
     }
     $schedule_by_date[$date][] = $lesson;
 }
+
+$month_names = [
+    1 => 'январь', 'февраль', 'март', 'апрель', 'май', 'июнь',
+    'июль', 'август', 'сентябрь', 'октябрь', 'ноябрь', 'декабрь'
+];
+$weekday_names = [
+    1 => 'понедельник', 'вторник', 'среда', 'четверг',
+    'пятница', 'суббота', 'воскресенье'
+];
+$selected_month = (int)substr($filter_month, 5, 2);
+$schedule_period_label = $filter_month === ''
+    ? 'Все месяцы'
+    : $month_names[$selected_month] . ' ' . substr($filter_month, 0, 4);
+
+function scheduleCountLabel(int $count, string $one, string $few, string $many): string
+{
+    $last_two_digits = $count % 100;
+    if ($last_two_digits >= 11 && $last_two_digits <= 14) {
+        $word = $many;
+    } else {
+        $last_digit = $count % 10;
+        $word = $last_digit === 1 ? $one : ($last_digit >= 2 && $last_digit <= 4 ? $few : $many);
+    }
+
+    return $count . ' ' . $word;
+}
 ?>
 
 <!DOCTYPE html>
@@ -603,8 +629,9 @@ foreach ($schedule as $lesson) {
             margin-bottom: -1px;
         }
     </style>
+    <link rel="stylesheet" href="../css/school-admin-schedule.css">
 </head>
-<body>
+<body class="schedule-page">
 <div class="dashboard-container">
     <?php $schoolAdminActivePage = 'schedule'; require __DIR__ . '/../includes/school_admin_sidebar.php'; ?>
 
@@ -641,6 +668,10 @@ foreach ($schedule as $lesson) {
 
             <!-- Фильтры -->
             <div class="filter-section">
+                <div class="filter-heading">
+                    <h2>Параметры просмотра</h2>
+                    <p>Выберите месяц и класс, чтобы найти нужные уроки</p>
+                </div>
                 <form method="GET">
                     <div class="form-grid">
                         <div class="form-group">
@@ -801,15 +832,27 @@ foreach ($schedule as $lesson) {
             <?php else: ?>
                 <!-- Просмотр расписания -->
                 <div class="schedule-container">
-                    <h2>Расписание на <?= date('F Y', strtotime($filter_month . '-01')) ?></h2>
+                    <div class="schedule-heading">
+                        <div>
+                            <span class="schedule-eyebrow">ПЛАН УРОКОВ</span>
+                            <h2>Расписание: <?= htmlspecialchars($schedule_period_label) ?></h2>
+                        </div>
+                        <?php if (!empty($schedule_by_date)): ?>
+                            <div class="schedule-summary">
+                                <span><?= scheduleCountLabel(count($schedule), 'урок', 'урока', 'уроков') ?></span>
+                                <span><?= scheduleCountLabel(count($schedule_by_date), 'учебный день', 'учебных дня', 'учебных дней') ?></span>
+                            </div>
+                        <?php endif; ?>
+                    </div>
 
                     <?php if (empty($schedule_by_date)): ?>
                         <div class="empty-state">
-                            <p>📅 Расписание не найдено</p>
-                            <p>Добавьте уроки в расписание для отображения</p>
-                            <div style="margin-top: 15px;">
+                            <div class="empty-state-icon" aria-hidden="true">📅</div>
+                            <h3>На этот период уроков пока нет</h3>
+                            <p>Добавьте один урок или создайте расписание сразу на месяц.</p>
+                            <div class="empty-state-actions">
                                 <a href="schedule.php?action=add" class="btn btn-primary">➕ Добавить урок</a>
-                                <a href="schedule.php?action=add_month" class="btn btn-primary">📅 Расписание на месяц</a>
+                                <a href="schedule.php?action=add_month" class="btn btn-secondary">📅 Заполнить месяц</a>
                             </div>
                         </div>
                     <?php else: ?>
@@ -817,20 +860,28 @@ foreach ($schedule as $lesson) {
                             <?php foreach ($schedule_by_date as $date => $lessons): ?>
                                 <div class="calendar-day">
                                     <div class="calendar-date">
-                                        <?= date('d.m.Y (l)', strtotime($date)) ?>
+                                        <span class="calendar-date-number"><?= date('d', strtotime($date)) ?></span>
+                                        <span class="calendar-date-info">
+                                            <strong><?= ucfirst($weekday_names[(int)date('N', strtotime($date))]) ?></strong>
+                                            <span><?= date('d.m.Y', strtotime($date)) ?></span>
+                                        </span>
+                                        <span class="lesson-count"><?= scheduleCountLabel(count($lessons), 'урок', 'урока', 'уроков') ?></span>
                                     </div>
                                     <?php foreach ($lessons as $lesson): ?>
                                         <div class="lesson-item">
                                             <div class="lesson-time">
-                                                <?= $lesson['lesson_number'] ? $lesson['lesson_number'] . ' урок' : 'Урок' ?>
-                                                <?= $lesson['room'] ? ' • Каб. ' . htmlspecialchars($lesson['room']) : '' ?>
+                                                <span class="lesson-number"><?= $lesson['lesson_number'] ? htmlspecialchars((string)$lesson['lesson_number']) : '—' ?></span>
+                                                <span><?= $lesson['lesson_number'] ? 'урок' : 'Номер не указан' ?></span>
+                                                <?php if ($lesson['room']): ?>
+                                                    <span class="lesson-room">Каб. <?= htmlspecialchars($lesson['room']) ?></span>
+                                                <?php endif; ?>
                                             </div>
                                             <div class="lesson-subject">
                                                 <strong><?= htmlspecialchars($lesson['subject_name']) ?></strong>
-                                                <br><?= htmlspecialchars($lesson['class_name']) ?>
-                                                <br><?= htmlspecialchars($lesson['teacher_name']) ?>
+                                                <span class="lesson-class"><?= htmlspecialchars($lesson['class_name']) ?></span>
+                                                <span class="lesson-teacher"><?= htmlspecialchars($lesson['teacher_name']) ?></span>
                                             </div>
-                                            <div style="margin-top: 5px;">
+                                            <div class="lesson-actions">
                                                 <?= csrf_post_button('delete', (int)$lesson['id'], '🗑️ Удалить', 'btn btn-danger', 'Удалить урок из расписания?') ?>
                                             </div>
                                         </div>

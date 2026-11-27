@@ -39,7 +39,6 @@ try {
             s.id,
             s.name,
             s.description,
-            s.color,
             COUNT(DISTINCT sch.id) as total_lessons,
             GROUP_CONCAT(DISTINCT u.full_name) as teachers
         FROM subjects s 
@@ -123,7 +122,6 @@ try {
             'id' => $subject['id'],
             'name' => $subject['name'],
             'description' => $subject['description'],
-            'color' => $subject['color'],
             'teachers' => $subject['teachers'],
             'total_lessons' => $subject['total_lessons'],
             'grades_count' => $grades_count,
@@ -169,8 +167,7 @@ try {
             sch.lesson_date,
             sch.lesson_number,
             sch.room,
-            u.full_name as teacher_name,
-            s.color
+            u.full_name as teacher_name
         FROM schedule sch 
         JOIN subjects s ON sch.subject_id = s.id 
         JOIN users u ON sch.teacher_id = u.id 
@@ -1032,7 +1029,7 @@ $lesson_times = [
                 <?php if (!empty($schedule_data)): ?>
                     <div class="schedule-list">
                         <?php foreach ($schedule_data as $lesson): ?>
-                            <div class="schedule-item" style="border-left-color: <?= $lesson['color'] ?>">
+                            <div class="schedule-item" style="border-left-color: #3498db">
                                 <div>
                                     <div class="schedule-subject">
                                         <?= htmlspecialchars($lesson['subject_name']) ?>
