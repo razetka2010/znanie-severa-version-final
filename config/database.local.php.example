@@ -1,0 +1,8 @@
+<?php
+return [
+    'host' => '127.0.0.1',
+    'port' => '3306',
+    'dbname' => 'znanie_severa',
+    'username' => 'your_database_user',
+    'password' => 'replace-with-your-database-password',
+];

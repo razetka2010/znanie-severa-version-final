@@ -1,0 +1,1156 @@
+/* Единый визуальный слой кабинета учителя */
+:root {
+    --teacher-bg: #f3f7ff;
+    --teacher-surface: #ffffff;
+    --teacher-line: #dbe4f0;
+    --teacher-text: #1f2937;
+    --teacher-muted: #64748b;
+    --teacher-primary: #2563eb;
+    --teacher-primary-dark: #1d4ed8;
+    --teacher-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
+}
+
+body {
+    background: linear-gradient(180deg, #eef4ff 0%, #f8fafc 100%) !important;
+    color: var(--teacher-text) !important;
+    font-size: 14px;
+    overflow-x: hidden;
+}
+
+.dashboard-container {
+    min-height: 100vh;
+}
+
+@media (min-width: 769px) {
+    .dashboard-container {
+        align-items: stretch;
+    }
+
+    .sidebar {
+        position: sticky !important;
+        top: 0;
+        left: auto !important;
+        flex: 0 0 280px;
+        width: 280px !important;
+        height: 100vh;
+        overflow-y: auto;
+        z-index: 20;
+    }
+
+    .main-content {
+        min-width: 0;
+        width: auto;
+        margin-left: 0 !important;
+        flex: 1 1 auto;
+    }
+}
+
+.sidebar {
+    background: linear-gradient(145deg, #0f172a 0%, #1e3a8a 100%) !important;
+    box-shadow: 12px 0 30px rgba(15, 23, 42, 0.12) !important;
+    color: #fff !important;
+}
+
+.sidebar-header {
+    background: transparent !important;
+    color: #fff !important;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.35) !important;
+}
+
+.sidebar-header h1 {
+    margin-bottom: 6px;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.25;
+    color: #fff !important;
+}
+
+.sidebar-header p {
+    font-size: 12px;
+    line-height: 1.5;
+    color: rgba(255, 255, 255, 0.72) !important;
+    opacity: 1;
+}
+
+.user-info {
+    padding: 16px 20px 18px !important;
+    background: transparent !important;
+    color: #fff !important;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.35) !important;
+}
+
+.user-info strong {
+    display: block;
+    margin-bottom: 8px;
+    line-height: 1.35;
+    color: #fff !important;
+}
+
+.role-badge {
+    display: inline-block;
+    background: #ef6b61 !important;
+    color: #fff !important;
+    padding: 4px 9px !important;
+    border-radius: 999px !important;
+    font-size: 11px !important;
+    line-height: 1.2;
+}
+
+.sidebar .user-info .role-badge {
+    margin: 0 !important;
+    text-transform: none !important;
+}
+
+.nav-section {
+    color: rgba(255, 255, 255, 0.7) !important;
+    letter-spacing: 0.08em;
+}
+
+.logout-form {
+    display: block;
+    margin: 0;
+}
+
+.sidebar .nav-link {
+    color: rgba(255, 255, 255, 0.86) !important;
+}
+
+.sidebar .logout-form > button.logout-button {
+    display: flex;
+    align-items: center;
+    width: calc(100% - 12px);
+    min-height: 46px;
+    margin-right: 12px;
+    padding: 12px 20px;
+    appearance: none;
+    -webkit-appearance: none;
+    border: 0;
+    border-left: 3px solid transparent;
+    border-radius: 0 12px 12px 0;
+    background: transparent !important;
+    color: rgba(255, 255, 255, 0.86) !important;
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+    box-shadow: none;
+}
+
+.sidebar .logout-form > button.logout-button:focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.8);
+    outline-offset: -2px;
+}
+
+.sidebar .logout-form > button.logout-button:hover {
+    background: rgba(255, 255, 255, 0.1) !important;
+    color: #fff !important;
+    border-left-color: #60a5fa;
+}
+
+.sidebar .nav-link:hover,
+.sidebar .nav-link.active {
+    color: #fff !important;
+}
+
+.nav-link.active {
+    background: rgba(96, 165, 250, 0.2) !important;
+    border-left-color: #60a5fa !important;
+}
+
+.sidebar-header,
+.content-header {
+    border-color: rgba(148, 163, 184, 0.35) !important;
+}
+
+.main-content {
+    background: transparent !important;
+}
+
+.content-header {
+    background: rgba(255, 255, 255, 0.96) !important;
+    padding: 28px 32px !important;
+    gap: 20px;
+}
+
+.content-body {
+    padding: 32px !important;
+}
+
+.content-body > * + * {
+    margin-top: 24px;
+}
+
+.stat-card,
+.action-card,
+.section,
+.panel,
+.card,
+.schedule-section,
+.homework-section,
+.calendar-container,
+.report-section,
+.dashboard-card {
+    border: 1px solid var(--teacher-line) !important;
+    border-radius: 16px !important;
+    box-shadow: var(--teacher-shadow) !important;
+}
+
+.stat-card,
+.action-card,
+.section,
+.panel,
+.card,
+.schedule-section,
+.homework-section,
+.calendar-container,
+.report-section,
+.dashboard-card {
+    background: var(--teacher-surface) !important;
+}
+
+h1, h2, h3, h4,
+.section-title,
+.page-title {
+    color: var(--teacher-text) !important;
+    line-height: 1.3;
+}
+
+p,
+.homework-meta,
+.lesson-meta,
+.muted,
+.empty-state {
+    color: var(--teacher-muted);
+    line-height: 1.55;
+}
+
+.btn,
+button.btn {
+    border-radius: 10px !important;
+    min-height: 42px;
+    font-weight: 600;
+}
+
+.btn-primary,
+.btn-success {
+    background: linear-gradient(135deg, var(--teacher-primary), var(--teacher-primary-dark)) !important;
+    color: #fff !important;
+}
+
+input,
+select,
+textarea {
+    border: 1px solid var(--teacher-line) !important;
+    border-radius: 9px !important;
+    min-height: 42px;
+    background: #fff !important;
+    color: var(--teacher-text) !important;
+}
+
+.grade-form {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+
+.grade-meta-select {
+    min-width: 92px;
+    min-height: 30px;
+    padding: 4px 6px;
+    font-size: 10px;
+}
+
+textarea {
+    min-height: 100px;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+    border-color: var(--teacher-primary) !important;
+    outline: 3px solid rgba(37, 99, 235, 0.14) !important;
+}
+
+table {
+    border-color: var(--teacher-line);
+}
+
+table th {
+    background: #f8fafc !important;
+    color: var(--teacher-text) !important;
+}
+
+table td,
+table th {
+    padding: 13px 14px;
+    border-bottom-color: var(--teacher-line) !important;
+}
+
+.student-detail-card h2,
+.student-detail-card h3,
+.student-page-section > h2 {
+    margin-bottom: 16px;
+}
+
+.student-page-section {
+    padding: 24px;
+}
+
+.student-page-section > h2 {
+    margin-top: 0;
+    font-size: 20px;
+}
+
+.student-page-section > h3 {
+    margin: 24px 0 12px;
+    font-size: 16px;
+}
+
+.student-detail-card h3 {
+    margin-top: 24px;
+}
+
+.student-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: 16px;
+    line-height: 1.6;
+}
+
+.student-detail-grid > div {
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: #f8fafc;
+}
+
+.student-parent-list,
+.student-notes-list {
+    display: grid;
+    gap: 12px;
+    margin-top: 14px;
+}
+
+.student-parent-card,
+.student-note {
+    padding: 16px;
+    border: 1px solid var(--teacher-line);
+    border-radius: 12px;
+    background: #fff;
+}
+
+.student-parent-card {
+    display: grid;
+    gap: 6px;
+}
+
+.student-parent-card > strong {
+    margin-bottom: 2px;
+}
+
+.student-parent-card a {
+    color: var(--teacher-primary-dark);
+    overflow-wrap: anywhere;
+}
+
+.student-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+.student-detail-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.student-grade-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.student-grade-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 9px;
+    border-radius: 8px;
+    background: #eff6ff;
+}
+
+.student-grade-item small,
+.student-note-header time {
+    color: var(--teacher-muted);
+}
+
+.student-count-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    margin: 16px 0;
+}
+
+.student-count-grid > div {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 16px;
+    border: 1px solid var(--teacher-line);
+    border-radius: 12px;
+    background: #f8fafc;
+}
+
+.student-count-grid strong {
+    color: var(--teacher-primary-dark);
+    font-size: 1.5rem;
+}
+
+.student-absence-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    padding-left: 20px;
+}
+
+.student-note-form {
+    display: grid;
+    gap: 8px;
+    margin: 16px 0 24px;
+}
+
+.student-note-form label {
+    display: block;
+    font-weight: 600;
+}
+
+.student-note-form textarea {
+    display: block;
+    width: 100%;
+    min-height: 110px;
+    padding: 12px;
+    resize: vertical;
+}
+
+.student-note-form .btn {
+    justify-self: start;
+}
+
+.student-note-header {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+
+.student-note p {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.student-note-delete-form {
+    margin-top: 12px;
+}
+
+.journal-app {
+    overflow-x: auto !important;
+    overflow-y: visible;
+    -webkit-overflow-scrolling: touch;
+}
+
+.journal-table th.date-header {
+    min-width: 104px;
+    vertical-align: top;
+}
+
+.column-grade-type {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: 30px !important;
+    margin-top: 6px;
+    padding: 3px 4px;
+    font-size: 11px;
+}
+
+.bulk-grade-tool {
+    margin: 0 0 16px;
+    padding: 14px;
+    border: 1px solid #dbe4f0;
+    border-radius: 12px;
+    background: #f8fafc;
+}
+
+.bulk-grade-tool > summary {
+    color: #1e3a8a;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.bulk-grade-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 10px;
+    margin-top: 14px;
+}
+
+.bulk-grade-toolbar label {
+    display: grid;
+    gap: 5px;
+    color: #475569;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.bulk-grade-toolbar select,
+.bulk-grade-student-value {
+    min-height: 38px;
+    padding: 6px 9px;
+    border: 1px solid #cbd5e1;
+    border-radius: 8px;
+    background: #fff;
+    color: #1f2937;
+    font: inherit;
+}
+
+.bulk-grade-student-value {
+    width: 120px;
+}
+
+.bulk-grade-status {
+    min-height: 22px;
+    margin: 12px 0 8px;
+    color: #475569;
+    font-size: 13px;
+}
+
+.bulk-grade-status.is-error,
+.bulk-grade-student-status.is-error {
+    color: #b91c1c;
+}
+
+.bulk-grade-student-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 8px;
+    max-height: 300px;
+    margin-bottom: 12px;
+    overflow-y: auto;
+}
+
+.bulk-grade-student {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 120px;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 8px 10px;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    background: #fff;
+}
+
+.bulk-grade-student.is-existing {
+    background: #f1f5f9;
+}
+
+.bulk-grade-student.has-error {
+    border-color: #ef4444;
+    background: #fef2f2;
+}
+
+.bulk-grade-student-name {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 8px;
+    color: #1f2937;
+    font-size: 13px;
+}
+
+.bulk-grade-student-name span {
+    overflow-wrap: anywhere;
+}
+
+.bulk-grade-student-checkbox {
+    width: 17px;
+    height: 17px;
+    flex: 0 0 auto;
+}
+
+.bulk-grade-student-status {
+    grid-column: 1 / -1;
+    color: #64748b;
+    font-size: 12px;
+}
+
+.bulk-grade-save {
+    min-width: 180px;
+}
+
+.journal-cell-container {
+    min-width: 66px;
+    position: relative;
+}
+
+.journal-cell {
+    position: relative;
+    display: flex;
+    justify-content: center;
+}
+
+.journal-cell-trigger {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    min-width: 48px;
+    height: 46px;
+    padding: 4px;
+    border: 1px solid #dbe4f0;
+    border-radius: 10px;
+    background: #fff;
+    color: var(--teacher-muted);
+    font: inherit;
+    font-size: 17px;
+    font-weight: 700;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.journal-cell-value {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    max-width: 100%;
+    white-space: nowrap;
+    font-size: 13px;
+    line-height: 1;
+}
+
+.grade-part {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 28px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+}
+
+.grade-part-2 {
+    border-color: #fca5a5;
+    background: #fee2e2;
+    color: #b91c1c;
+}
+
+.grade-part-3 {
+    border-color: #fdba74;
+    background: #ffedd5;
+    color: #c2410c;
+}
+
+.grade-part-4 {
+    border-color: #93c5fd;
+    background: #dbeafe;
+    color: #1d4ed8;
+}
+
+.grade-part-5 {
+    border-color: #86efac;
+    background: #dcfce7;
+    color: #15803d;
+}
+
+.journal-cell-value.is-empty {
+    color: #94a3b8;
+    font-size: 15px;
+}
+
+.journal-cell[data-grade-value="2"] .journal-cell-trigger {
+    border-color: #fca5a5;
+    background: #fee2e2;
+    color: #b91c1c;
+}
+
+.journal-cell[data-grade-value="3"] .journal-cell-trigger {
+    border-color: #fdba74;
+    background: #ffedd5;
+    color: #c2410c;
+}
+
+.journal-cell[data-grade-value="4"] .journal-cell-trigger {
+    border-color: #93c5fd;
+    background: #dbeafe;
+    color: #1d4ed8;
+}
+
+.journal-cell[data-grade-value="5"] .journal-cell-trigger {
+    border-color: #86efac;
+    background: #dcfce7;
+    color: #15803d;
+}
+
+.journal-cell-trigger:hover,
+.journal-cell-trigger:focus-visible,
+.journal-cell.is-open .journal-cell-trigger {
+    border-color: #93c5fd;
+    background: #eff6ff;
+    outline: none;
+}
+
+.journal-cell-value.is-absent,
+.journal-cell-attendance.is-absent {
+    color: #dc2626;
+}
+
+.journal-cell-value.is-late,
+.journal-cell-attendance.is-late {
+    color: #b77900;
+}
+
+.journal-cell-attendance {
+    position: absolute;
+    top: 0;
+    right: 2px;
+    min-width: 15px;
+    font-size: 10px;
+    line-height: 1;
+}
+
+.journal-grade-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 6px 0;
+}
+
+.journal-grade-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 28px;
+    padding: 2px 4px 2px 8px;
+    border: 1px solid #dbe4f0;
+    border-radius: 999px;
+    background: #f8fafc;
+}
+
+.journal-grade-delete {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: #64748b;
+    cursor: pointer;
+    line-height: 20px;
+}
+
+.journal-grade-delete:hover,
+.journal-grade-delete:focus-visible {
+    background: #fee2e2;
+    color: #b91c1c;
+    outline: none;
+}
+
+.journal-popover[hidden],
+.journal-extra[hidden] {
+    display: none !important;
+}
+
+.journal-popover {
+    position: fixed;
+    z-index: 100;
+    top: 0;
+    left: 0;
+    width: min(280px, calc(100vw - 32px));
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+    padding: 12px;
+    border: 1px solid var(--teacher-line);
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 16px 36px rgba(15, 23, 42, 0.2);
+    text-align: left;
+}
+
+.journal-action-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 8px;
+}
+
+.journal-action {
+    min-width: 42px;
+    min-height: 42px;
+    padding: 7px 10px;
+    border: 1px solid var(--teacher-line);
+    border-radius: 8px;
+    background: #f8fafc;
+    color: var(--teacher-text);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+
+.journal-action:hover,
+.journal-action:focus-visible {
+    border-color: #93c5fd;
+    background: #eff6ff;
+    outline: none;
+}
+
+.journal-action.absent-action {
+    color: #dc2626;
+}
+
+.journal-action.late-action {
+    color: #b77900;
+}
+
+.journal-action.present-action,
+.journal-action.clear-action,
+.journal-action.save-meta-action {
+    flex: 1 1 auto;
+    font-size: 12px;
+}
+
+.journal-warning {
+    margin: 6px 0 10px;
+    padding: 7px 9px;
+    border-radius: 7px;
+    background: #fff7ed;
+    color: #9a3412 !important;
+    font-size: 12px;
+}
+
+.journal-extra {
+    padding-top: 7px;
+    border-top: 1px solid var(--teacher-line);
+}
+
+.journal-extra summary {
+    padding: 8px 0;
+    color: var(--teacher-primary-dark);
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.journal-extra label {
+    display: grid;
+    gap: 4px;
+    margin: 8px 0;
+    font-size: 12px;
+}
+
+.journal-extra select {
+    width: 100%;
+    min-height: 36px !important;
+    padding: 5px 8px;
+    font-size: 12px;
+}
+
+.journal-cell-message {
+    margin: 8px 0 0;
+    font-size: 12px;
+}
+
+.journal-cell-message.is-error {
+    color: #b91c1c !important;
+}
+
+@media (max-width: 768px) {
+    .student-page-section {
+        padding: 20px 16px;
+    }
+
+    .student-detail-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .student-note-header {
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .student-note-form .btn {
+        width: 100%;
+    }
+
+    .journal-container.journal-app {
+        padding: 16px;
+    }
+
+    .journal-table th.date-header {
+        min-width: 112px;
+    }
+
+    .journal-cell-trigger {
+        width: 58px;
+        min-width: 58px;
+        height: 50px;
+        font-size: 18px;
+    }
+
+    .journal-popover {
+        position: fixed;
+        width: min(340px, calc(100vw - 24px));
+        max-height: calc(100vh - 24px);
+    }
+
+    .bulk-grade-toolbar {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    .bulk-grade-toolbar label,
+    .bulk-grade-toolbar select,
+    .bulk-grade-toolbar .btn,
+    .bulk-grade-save {
+        width: 100%;
+    }
+
+    .bulk-grade-student-list {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.alert {
+    border-radius: 10px !important;
+    line-height: 1.5;
+}
+
+.journal-container {
+    max-width: 100%;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 768px) {
+    .sidebar .logout-form > button.logout-button {
+        width: 100%;
+        margin-right: 0;
+        border-radius: 8px;
+        padding: 10px 12px;
+        min-height: 44px;
+        font-size: 13px;
+    }
+
+    .content-header {
+        padding: 20px 16px !important;
+    }
+
+    .content-body {
+        padding: 22px 16px !important;
+    }
+
+    .header-actions,
+    .filter-form,
+    .form-row,
+    .form-actions {
+        width: 100%;
+        display: flex !important;
+        flex-direction: column !important;
+        gap: 12px !important;
+        align-items: stretch !important;
+    }
+
+    .header-actions .btn,
+    .filter-form .btn,
+    .form-actions .btn {
+        width: 100%;
+        text-align: center;
+    }
+
+    .data-table,
+    table {
+        display: block;
+        width: 100%;
+        overflow-x: auto;
+        white-space: nowrap;
+        -webkit-overflow-scrolling: touch;
+    }
+
+    .stat-card {
+        min-height: 110px;
+    }
+
+    .action-card {
+        min-height: 96px;
+    }
+}
+
+@media (max-width: 480px) {
+    .content-body {
+        padding: 18px 12px !important;
+    }
+
+    .sidebar-nav .nav-menu {
+        grid-template-columns: 1fr;
+    }
+}
+
+.journal-container.journal-app {
+    padding: 14px;
+    scrollbar-width: thin;
+    scrollbar-color: #aab8ca #f1f5f9;
+}
+
+.journal-container.journal-app .journal-table {
+    display: table;
+    width: 100%;
+    min-width: max(760px, 100%);
+    table-layout: fixed;
+    font-size: 12px;
+    white-space: normal;
+}
+
+.journal-container.journal-app .journal-table th,
+.journal-container.journal-app .journal-table td {
+    padding: 5px 3px;
+}
+
+.journal-container.journal-app .journal-table .student-name-cell {
+    width: 145px;
+    min-width: 130px;
+    max-width: 160px;
+    padding: 5px 8px;
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+
+.journal-container.journal-app .journal-table th.date-header {
+    width: 44px;
+    min-width: 44px;
+    max-width: 44px;
+    padding: 4px 2px;
+    font-size: 11px;
+}
+
+.journal-container.journal-app .column-grade-type {
+    min-height: 23px !important;
+    height: 23px;
+    margin-top: 3px;
+    padding: 1px 2px;
+    font-size: 9px;
+}
+
+.journal-container.journal-app .journal-cell-container {
+    width: 44px;
+    min-width: 44px;
+}
+
+.journal-container.journal-app .journal-cell-trigger {
+    width: 44px;
+    min-width: 44px;
+    height: 32px;
+    border-radius: 7px;
+    font-size: 14px;
+}
+
+.journal-container.journal-app .journal-cell-value {
+    gap: 1px;
+}
+
+.journal-container.journal-app .grade-part {
+    min-width: 18px;
+    width: 18px;
+    height: 24px;
+    border-radius: 5px;
+    font-size: 12px;
+}
+
+.journal-container.journal-app .average-cell {
+    width: 64px;
+    min-width: 60px;
+    padding: 5px 3px;
+    font-size: 11px;
+}
+
+@media (max-width: 768px) {
+    .journal-container.journal-app {
+        padding: 12px;
+    }
+
+    .journal-container.journal-app .journal-table {
+        min-width: 760px;
+    }
+
+    .journal-container.journal-app .journal-table th.date-header {
+        width: 68px;
+        min-width: 68px;
+        max-width: 68px;
+    }
+
+    .journal-container.journal-app .journal-cell-container {
+        width: 68px;
+        min-width: 56px;
+    }
+
+    .journal-container.journal-app .journal-cell-trigger {
+        width: 42px;
+        min-width: 42px;
+        height: 40px;
+        font-size: 16px;
+    }
+}
+
+.journal-toast-stack {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 10000;
+    display: grid;
+    width: min(360px, calc(100vw - 32px));
+    gap: 8px;
+    pointer-events: none;
+}
+
+.journal-toast {
+    padding: 13px 16px;
+    border: 1px solid #dce5ef;
+    border-left: 4px solid #2e9b69;
+    border-radius: 11px;
+    background: #fff;
+    box-shadow: 0 12px 30px rgba(24, 39, 61, 0.18);
+    color: #26364d;
+    font-size: 14px;
+    font-weight: 650;
+    line-height: 1.4;
+    pointer-events: auto;
+    animation: journal-toast-enter 0.2s ease-out;
+}
+
+.journal-toast.is-error {
+    border-left-color: #d04444;
+}
+
+.journal-toast.is-leaving {
+    opacity: 0;
+    transform: translateX(12px);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+@keyframes journal-toast-enter {
+    from {
+        opacity: 0;
+        transform: translateX(12px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@media (max-width: 480px) {
+    .journal-toast-stack {
+        top: 12px;
+        right: 12px;
+        width: calc(100vw - 24px);
+    }
+}
