@@ -289,6 +289,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $student_id = (int)($_POST['student_id'] ?? 0);
     $lesson_date = (string)($_POST['lesson_date'] ?? '');
     $grade_value = trim((string)($_POST['grade_value'] ?? ''));
+    $grade_id = (int)($_POST['grade_id'] ?? 0);
     $grade_type_id = (int)($_POST['grade_type_id'] ?? $default_grade_type_id ?? 0);
     if ($grade_type_id < 1) {
         $grade_type_id = (int)($default_grade_type_id ?? 0);
@@ -601,10 +602,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             SELECT id, grade_value, grade_type_id, grade_weight_id
             FROM grades
             WHERE student_id = ? AND teacher_id = ? AND subject_id = ? AND lesson_date = ?
-            LIMIT 1
+            ORDER BY id ASC
         ");
         $existing_stmt->execute([$student_id, $teacher_id, $selected_subject_id, $lesson_date]);
-        $existing_grade = $existing_stmt->fetch() ?: null;
+        $existing_grades_for_cell = $existing_stmt->fetchAll();
+        $existing_grade = null;
+        if ($grade_id > 0) {
+            foreach ($existing_grades_for_cell as $cell_grade) {
+                if ((int)$cell_grade['id'] === $grade_id) {
+                    $existing_grade = $cell_grade;
+                    break;
+                }
+            }
+            if (!$existing_grade) {
+                throw new InvalidArgumentException('Оценка для изменения не найдена.');
+            }
+        } else {
+            $existing_grade = $existing_grades_for_cell[0] ?? null;
+        }
 
         if ($action === 'set_attendance') {
             $attendance_status = (string)($_POST['attendance_status'] ?? '');
@@ -682,7 +697,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw new InvalidArgumentException('Оценка не входит в диапазон выбранного типа.');
             }
 
-            if ($existing_grade) {
+            if ($existing_grade && $grade_id > 0) {
                 $update_stmt = $pdo->prepare("
                     UPDATE grades
                     SET grade_value = ?, grade_type_id = ?, grade_weight_id = ?, updated_at = NOW()
@@ -714,7 +729,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'grade_weight_id' => $grade_weight_id
             ], JSON_UNESCAPED_UNICODE));
         } else {
-            if ($existing_grade) {
+            if ($grade_id > 0 && $existing_grade) {
                 $delete_stmt = $pdo->prepare("
                     DELETE FROM grades
                     WHERE id = ? AND student_id = ? AND teacher_id = ? AND subject_id = ?
@@ -731,6 +746,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'lesson_date' => $lesson_date,
                     'old_value' => $existing_grade['grade_value'],
                     'value' => null
+                ], JSON_UNESCAPED_UNICODE));
+            } elseif ($grade_id === 0) {
+                $delete_stmt = $pdo->prepare("
+                    DELETE FROM grades
+                    WHERE student_id = ? AND teacher_id = ? AND subject_id = ? AND lesson_date = ?
+                ");
+                $delete_stmt->execute([
+                    $student_id,
+                    $teacher_id,
+                    $selected_subject_id,
+                    $lesson_date
+                ]);
+                logUserAction($pdo, 'grade_changed', json_encode([
+                    'student_id' => $student_id,
+                    'subject_id' => $selected_subject_id,
+                    'lesson_date' => $lesson_date,
+                    'old_value' => count($existing_grades_for_cell) === 1
+                        ? ($existing_grades_for_cell[0]['grade_value'] ?? null)
+                        : array_column($existing_grades_for_cell, 'grade_value'),
+                    'value' => null,
+                    'clear_all' => true
                 ], JSON_UNESCAPED_UNICODE));
             }
         }
@@ -764,18 +800,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $average = calculateWeightedAverage($average_stmt->fetchAll());
 
         $new_grade_stmt = $pdo->prepare("
-            SELECT grade_value, grade_type_id, grade_weight_id
+            SELECT id, grade_value, grade_type_id, grade_weight_id
             FROM grades
             WHERE student_id = ? AND teacher_id = ? AND subject_id = ? AND lesson_date = ?
-            LIMIT 1
+            ORDER BY id ASC
         ");
         $new_grade_stmt->execute([$student_id, $teacher_id, $selected_subject_id, $lesson_date]);
-        $new_grade = $new_grade_stmt->fetch() ?: null;
+        $new_grades = $new_grade_stmt->fetchAll();
+        $new_grade = $new_grades[0] ?? null;
+        $grade_list = array_map(static function (array $grade): array {
+            return [
+                'id' => (int)$grade['id'],
+                'grade_value' => $grade['grade_value'],
+                'grade_type_id' => $grade['grade_type_id'] !== null ? (int)$grade['grade_type_id'] : null,
+                'grade_weight_id' => $grade['grade_weight_id'] !== null ? (int)$grade['grade_weight_id'] : null
+            ];
+        }, $new_grades);
 
         $respond(200, [
             'ok' => true,
             'message' => $action === 'set_attendance' ? 'Посещаемость сохранена.' : 'Изменения сохранены.',
             'new_value' => $new_grade['grade_value'] ?? null,
+            'grade_list' => $grade_list,
             'attendance_status' => $current_attendance,
             'average' => $average,
             'grade_type_id' => $new_grade['grade_type_id'] ?? null,
@@ -1532,24 +1578,35 @@ foreach ($class_students as $student) {
                                     <?php foreach ($lesson_dates as $date):
                                         $grade_value = null;
                                         $current_grade = null;
+                                        $cell_grades = [];
                                         foreach ($existing_grades as $grade) {
                                             if ($grade['student_id'] == $student['id'] && $grade['lesson_date'] == $date['full_date']) {
-                                                $grade_value = $grade['grade_value'];
-                                                $current_grade = $grade;
-                                                break;
+                                                $cell_grades[] = $grade;
                                             }
+                                        }
+                                        if ($cell_grades) {
+                                            $current_grade = $cell_grades[0];
+                                            $grade_value = $cell_grades[0]['grade_value'];
                                         }
                                         $attendance_status = $attendance_by_cell[$student['id'] . ':' . $date['full_date']] ?? 'present';
                                         ?>
                                         <td class="journal-cell-container">
                                             <div class="journal-cell" data-student-id="<?= (int)$student['id'] ?>"
                                                  data-lesson-date="<?= htmlspecialchars($date['full_date'], ENT_QUOTES, 'UTF-8') ?>"
-                                                 data-grade-value="<?= htmlspecialchars((string)($grade_value ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                            data-grade-value="<?= htmlspecialchars((string)($current_grade['grade_value'] ?? ''), ENT_QUOTES, 'UTF-8') ?>"
+                                            data-grade-list="<?= htmlspecialchars(json_encode(array_map(static function(array $grade): array {
+                                                return [
+                                                    'id' => (int)$grade['id'],
+                                                    'grade_value' => $grade['grade_value'],
+                                                    'grade_type_id' => $grade['grade_type_id'] !== null ? (int)$grade['grade_type_id'] : null,
+                                                    'grade_weight_id' => $grade['grade_weight_id'] !== null ? (int)$grade['grade_weight_id'] : null
+                                                ];
+                                            }, $cell_grades), JSON_UNESCAPED_UNICODE), ENT_QUOTES, 'UTF-8') ?>"
                                                  data-attendance-status="<?= htmlspecialchars($attendance_status, ENT_QUOTES, 'UTF-8') ?>"
                                                  data-grade-type-id="<?= (int)($current_grade['grade_type_id'] ?? $default_grade_type_id) ?>"
                                                  data-grade-weight-id="<?= (int)($current_grade['grade_weight_id'] ?? 0) ?>">
                                                 <button type="button" class="journal-cell-trigger" aria-expanded="false" aria-label="Поставить оценку или изменить посещаемость" title="Нажмите, чтобы поставить оценку или изменить посещаемость">
-                                                    <span class="journal-cell-value <?= $grade_value === null && $attendance_status === 'absent' ? 'is-absent' : ($grade_value === null && $attendance_status === 'late' ? 'is-late' : ($grade_value === null ? 'is-empty' : '')) ?>"><?= htmlspecialchars((string)($grade_value ?? ($attendance_status === 'absent' ? 'Н' : ($attendance_status === 'late' ? 'О' : '+'))), ENT_QUOTES, 'UTF-8') ?></span>
+                                                    <span class="journal-cell-value <?= $grade_value === null && $attendance_status === 'absent' ? 'is-absent' : ($grade_value === null && $attendance_status === 'late' ? 'is-late' : ($grade_value === null ? 'is-empty' : '')) ?>"><?php if ($cell_grades): ?><?php foreach ($cell_grades as $cell_grade): ?><span class="grade-part grade-part-<?= htmlspecialchars((string)$cell_grade['grade_value'], ENT_QUOTES, 'UTF-8') ?>"><?= htmlspecialchars((string)$cell_grade['grade_value'], ENT_QUOTES, 'UTF-8') ?></span><?php endforeach; ?><?php else: ?><?= htmlspecialchars((string)($attendance_status === 'absent' ? 'Н' : ($attendance_status === 'late' ? 'О' : '+')), ENT_QUOTES, 'UTF-8') ?><?php endif; ?></span>
                                                     <span class="journal-cell-attendance <?= $grade_value !== null && $attendance_status === 'absent' ? 'is-absent' : ($grade_value !== null && $attendance_status === 'late' ? 'is-late' : '') ?>" aria-hidden="true"><?= $grade_value !== null && $attendance_status === 'absent' ? 'Н' : ($grade_value !== null && $attendance_status === 'late' ? 'О' : '') ?></span>
                                                 </button>
                                                 <div class="journal-popover" role="dialog" aria-label="Изменить оценку и посещаемость" hidden>
@@ -1565,6 +1622,16 @@ foreach ($class_students as $student) {
                                                         <button type="button" class="journal-action grade-action" data-grade-value="От">От</button>
                                                         <button type="button" class="journal-action grade-action" data-grade-value="УП">УП</button>
                                                     </div>
+                                                    <?php if ($cell_grades): ?>
+                                                        <div class="journal-grade-list" aria-label="Оценки за дату">
+                                                            <?php foreach ($cell_grades as $cell_grade): ?>
+                                                                <span class="journal-grade-item">
+                                                                    <strong><?= htmlspecialchars((string)$cell_grade['grade_value'], ENT_QUOTES, 'UTF-8') ?></strong>
+                                                                    <button type="button" class="journal-grade-delete" data-grade-id="<?= (int)$cell_grade['id'] ?>" title="Удалить эту оценку" aria-label="Удалить оценку <?= htmlspecialchars((string)$cell_grade['grade_value'], ENT_QUOTES, 'UTF-8') ?>">×</button>
+                                                                </span>
+                                                            <?php endforeach; ?>
+                                                        </div>
+                                                    <?php endif; ?>
                                                     <div class="journal-action-group">
                                                         <button type="button" class="journal-action attendance-action present-action" data-attendance-status="present">Присутствует</button>
                                                         <button type="button" class="journal-action clear-action">Очистить</button>

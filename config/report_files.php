@@ -47,12 +47,12 @@ function reportMimeTypeForExtension(string $extension): ?string
 
 function reportStorageDirectory(): string
 {
-    return dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'school_diary_uploads' . DIRECTORY_SEPARATOR . 'reports';
+    return __DIR__ . DIRECTORY_SEPARATOR . '..' . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'reports';
 }
 
 function reportLegacyStorageDirectory(): string
 {
-    return dirname(__DIR__) . DIRECTORY_SEPARATOR . 'uploads' . DIRECTORY_SEPARATOR . 'reports';
+    return reportStorageDirectory();
 }
 
 function reportFilePath(string $filename): ?string

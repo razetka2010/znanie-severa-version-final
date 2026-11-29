@@ -1,1 +1,4 @@
 /config/database.local.php
+/login.zip
+/uploads/*
+!/uploads/.htaccess

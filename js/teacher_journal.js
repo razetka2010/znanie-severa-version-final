@@ -57,8 +57,17 @@ document.addEventListener('DOMContentLoaded', function () {
         const valueElement = cell.querySelector('.journal-cell-value');
         const attendanceElement = cell.querySelector('.journal-cell-attendance');
         const shownValue = gradeValue || (attendanceStatus === 'absent' ? 'Н' : attendanceStatus === 'late' ? 'О' : '+');
-
-        valueElement.textContent = shownValue;
+        valueElement.replaceChildren();
+        if (gradeValue) {
+            gradeValue.split('/').forEach(function (part) {
+                const gradePart = document.createElement('span');
+                gradePart.className = `grade-part grade-part-${part}`;
+                gradePart.textContent = part;
+                valueElement.appendChild(gradePart);
+            });
+        } else {
+            valueElement.textContent = shownValue;
+        }
         valueElement.classList.toggle('is-empty', !gradeValue && attendanceStatus === 'present');
         valueElement.classList.toggle('is-absent', !gradeValue && attendanceStatus === 'absent');
         valueElement.classList.toggle('is-late', !gradeValue && attendanceStatus === 'late');
@@ -145,6 +154,29 @@ document.addEventListener('DOMContentLoaded', function () {
             }
 
             updateCellDisplay(cell, result.new_value || '', result.attendance_status || 'present');
+            if (Array.isArray(result.grade_list)) {
+                cell.dataset.gradeList = JSON.stringify(result.grade_list);
+                const joinedValue = result.grade_list.map(grade => grade.grade_value).join('/');
+                cell.dataset.gradeValue = result.grade_list.length ? String(result.grade_list[0].grade_value) : '';
+                const valueElement = cell.querySelector('.journal-cell-value');
+                valueElement.replaceChildren();
+                if (joinedValue) {
+                    result.grade_list.forEach(function (grade) {
+                        const gradePart = document.createElement('span');
+                        gradePart.className = `grade-part grade-part-${grade.grade_value}`;
+                        gradePart.textContent = grade.grade_value;
+                        valueElement.appendChild(gradePart);
+                    });
+                } else {
+                    valueElement.textContent = result.attendance_status === 'absent'
+                        ? 'Н'
+                        : result.attendance_status === 'late' ? 'О' : '+';
+                }
+                valueElement.classList.toggle('is-empty', !joinedValue && result.attendance_status === 'present');
+                valueElement.classList.toggle('is-absent', !joinedValue && result.attendance_status === 'absent');
+                valueElement.classList.toggle('is-late', !joinedValue && result.attendance_status === 'late');
+                refreshGradeListInPopover(cell, result.grade_list);
+            }
             updateAverage(cell, result.average);
             if (Object.prototype.hasOwnProperty.call(result, 'grade_type_id')) {
                 cell.dataset.gradeTypeId = result.grade_type_id || '';
@@ -183,6 +215,47 @@ document.addEventListener('DOMContentLoaded', function () {
         if (metaWeight) {
             metaWeight.value = weightId ? String(weightId) : '';
         }
+    }
+
+    function refreshGradeListInPopover(cell, gradeList) {
+        const popover = popoverElement(cell, '.journal-grade-list');
+        let list = popover;
+        if (!list) {
+            const gradeGroups = activeCell === cell && activePopover
+                ? activePopover
+                : cell.querySelector('.journal-popover');
+            list = gradeGroups.querySelector('.journal-grade-list');
+        }
+        if (!list && gradeList.length) {
+            const gradeGroups = activeCell === cell && activePopover
+                ? activePopover
+                : cell.querySelector('.journal-popover');
+            list = document.createElement('div');
+            list.className = 'journal-grade-list';
+            list.setAttribute('aria-label', 'Оценки за дату');
+            const actionGroup = gradeGroups.querySelector('.journal-action-group');
+            actionGroup.after(list);
+        }
+        if (!list) {
+            return;
+        }
+        list.replaceChildren();
+        gradeList.forEach(grade => {
+            const item = document.createElement('span');
+            item.className = 'journal-grade-item';
+            const value = document.createElement('strong');
+            value.textContent = grade.grade_value;
+            const deleteButton = document.createElement('button');
+            deleteButton.type = 'button';
+            deleteButton.className = 'journal-grade-delete';
+            deleteButton.dataset.gradeId = String(grade.id);
+            deleteButton.title = 'Удалить эту оценку';
+            deleteButton.setAttribute('aria-label', `Удалить оценку ${grade.grade_value}`);
+            deleteButton.textContent = '×';
+            item.append(value, deleteButton);
+            list.appendChild(item);
+        });
+        list.hidden = gradeList.length === 0;
     }
 
     function closePopovers(exceptCell) {
@@ -601,6 +674,12 @@ document.addEventListener('DOMContentLoaded', function () {
             return;
         }
 
+        const gradeDeleteButton = event.target.closest('.journal-grade-delete');
+        if (gradeDeleteButton) {
+            await sendAction(cell, 'clear_grade', { grade_id: gradeDeleteButton.dataset.gradeId });
+            return;
+        }
+
         const gradeButton = event.target.closest('.grade-action');
         if (gradeButton) {
             const gradeValue = gradeButton.dataset.gradeValue;
@@ -634,10 +713,18 @@ document.addEventListener('DOMContentLoaded', function () {
             if (!metaType || !metaWeight || !cell.dataset.gradeValue) {
                 return;
             }
+            let gradeId = '';
+            try {
+                const gradeList = JSON.parse(cell.dataset.gradeList || '[]');
+                gradeId = gradeList.length ? String(gradeList[0].id) : '';
+            } catch (error) {
+                gradeId = '';
+            }
             await sendAction(cell, 'set_grade', {
                 grade_value: cell.dataset.gradeValue,
                 grade_type_id: metaType.value,
-                grade_weight_id: metaWeight.value
+                grade_weight_id: metaWeight.value,
+                grade_id: gradeId
             });
         }
     });
